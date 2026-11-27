@@ -182,6 +182,8 @@ class Recommendation(BaseModel):
     estimated_fx_fee_pct: float = 0.0
     us_withholding_tax_applies: bool = False
     llm_enriched: bool = False
+    cad_alternative: str = ""
+    cad_alternative_note: str = ""
     data_source: str = "BASELINE"
     generated_at: datetime = Field(default_factory=utc_now)
 
@@ -390,6 +392,7 @@ class InstitutionalDeskConfig(BaseModel):
     )
     firm_max_single_symbol_pct: float = Field(default=35.0, gt=5.0, le=100.0)
     firm_max_volatility_pct: float = Field(default=32.0, gt=5.0, le=100.0)
+    firm_max_factor_pct: float = Field(default=55.0, gt=10.0, le=100.0)
     max_firm_trades_per_day: int = Field(default=12, ge=1, le=200)
     prefer_limit_above_cad: float = Field(default=1000.0, gt=0.0)
     max_slippage_bps: float = Field(default=25.0, ge=1.0, le=200.0)
@@ -488,6 +491,8 @@ class AgentConsultationRecord(BaseModel):
     estimated_cost: float = Field(gt=0.0)
     agent_rationale: str
     analyst_pitch: str = ""
+    bull_case: str = ""
+    bear_case: str = ""
     chief_decision: ChiefDecision
     chief_opinion: str
     risk_verdict: DeskVerdict = DeskVerdict.PASS
@@ -511,3 +516,62 @@ class ChiefSupervisionEvent(BaseModel):
     reason: str
     metrics: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime = Field(default_factory=utc_now)
+
+
+# === Extended TFSA, Universe, Calendar & Notification Models ===
+
+
+class CustomTickerRequest(BaseModel):
+    """User-added custom ticker for the Wealthsimple TFSA universe."""
+
+    symbol: str
+    name: str = ""
+    exchange: str = "TSX"
+    asset_type: AssetType = AssetType.STOCK
+    currency: Currency = Currency.CAD
+    sector: str = "Custom Equity"
+    dividend_yield_pct: float = Field(default=0.0, ge=0.0, le=30.0)
+    mer_pct: float | None = Field(default=None, ge=0.0, le=5.0)
+
+
+class TFSATransaction(BaseModel):
+    """TFSA deposit (contribution) or withdrawal ledger entry."""
+
+    tx_id: str = Field(default_factory=lambda: f"tfsa_{uuid4().hex[:10]}")
+    tx_type: str = Field(description="CONTRIBUTION or WITHDRAWAL")
+    amount_cad: float = Field(gt=0.0)
+    tx_date: str
+    note: str = ""
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class TargetAllocationItem(BaseModel):
+    """Target portfolio percentage weight for Passiv-style rebalancing."""
+
+    symbol: str
+    target_weight_pct: float = Field(ge=0.0, le=100.0)
+
+
+class NotificationSettings(BaseModel):
+    """Notification preferences and non-secret channel status."""
+
+    telegram_bot_token_set: bool = False
+    telegram_chat_id: str = ""
+    discord_webhook_set: bool = False
+    slack_webhook_set: bool = False
+    notify_on_proposal: bool = True
+    notify_on_suspension: bool = True
+    notify_on_price_alert: bool = True
+    daily_briefing_enabled: bool = True
+
+
+class EconomicEvent(BaseModel):
+    """Upcoming macro, central bank, earnings, or dividend calendar event."""
+
+    event_id: str
+    date: str
+    title: str
+    category: str
+    related_symbols: list[str] = Field(default_factory=list)
+    impact: str = "MEDIUM"
+    note: str = ""

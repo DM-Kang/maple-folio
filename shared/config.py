@@ -58,6 +58,14 @@ class Settings(BaseSettings):
     ws_fx_fee_pct: float = Field(default=1.5, alias="WS_FX_FEE_PCT")
     ws_has_usd_account: bool = Field(default=False, alias="WS_HAS_USD_ACCOUNT")
 
+    # Notifications & Dashboard Security
+    telegram_bot_token: str = Field(default="", alias="TELEGRAM_BOT_TOKEN")
+    telegram_chat_id: str = Field(default="", alias="TELEGRAM_CHAT_ID")
+    telegram_webhook_secret: str = Field(default="", alias="TELEGRAM_WEBHOOK_SECRET")
+    discord_webhook_url: str = Field(default="", alias="DISCORD_WEBHOOK_URL")
+    slack_webhook_url: str = Field(default="", alias="SLACK_WEBHOOK_URL")
+    dashboard_pin: str = Field(default="", alias="MAPLE_DASHBOARD_PIN")
+
     def ensure_home_dirs(self) -> Path:
         """Ensure runtime data directories exist, falling back to /tmp if root is read-only."""
         home = self.maple_home

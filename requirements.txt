@@ -8,3 +8,4 @@ redis>=5.0,<6
 psycopg[binary]>=3.2,<4
 cryptography>=43,<47
 snaptrade-python-sdk>=11,<12
+python-multipart>=0.0.12,<1

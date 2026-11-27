@@ -690,6 +690,141 @@ class FundManagerEngine:
             )
         return f"[리서치 피치] {symbol} {proposal['side'].value} 종목 기본 펀더멘털 점검 완료."
 
+    def bull_bear_debate(
+        self,
+        desk: InstitutionalDeskConfig,
+        proposal: dict[str, Any],
+        overview: MarketOverview,
+        rec: Recommendation | None,
+    ) -> tuple[str, str]:
+        """Generate opposing Bull vs Bear debate arguments to counter confirmation bias."""
+        symbol = proposal["symbol"]
+        if rec:
+            bulls = "; ".join(rec.bullish_factors[:2]) or "모멘텀 및 실적 성장"
+            bears = "; ".join(rec.bearish_factors[:2]) or "밸류에이션 및 변동성 유의"
+            bull_case = f"[강세론] {symbol}: {bulls} ({overview.regime.value} 장세 추세 점수 {rec.breakdown.technical:.0f}점)"
+            bear_case = f"[약세론] {symbol}: {bears} (리스크 품질 {rec.breakdown.risk_quality:.0f}점)"
+            if desk.research_analyst.ai_provider not in {"", "deterministic"} and desk.research_analyst.ai_model:
+                ai_bull = self.model_registry.generate_text(
+                    desk.research_analyst.ai_provider,
+                    desk.research_analyst.ai_model,
+                    f"{symbol} 매수/보유 강세론 핵심 근거를 한국어 1문장으로 주장하라: {bulls}",
+                    max_tokens=90,
+                )
+                ai_bear = self.model_registry.generate_text(
+                    desk.research_analyst.ai_provider,
+                    desk.research_analyst.ai_model,
+                    f"{symbol} 투자 시 가장 경계할 약세론 리스크를 한국어 1문장으로 반박하라: {bears}",
+                    max_tokens=90,
+                )
+                if ai_bull:
+                    bull_case = f"[강세론] {ai_bull}"
+                if ai_bear:
+                    bear_case = f"[약세론] {ai_bear}"
+            return bull_case, bear_case
+        return f"[강세론] {symbol} 포트폴리오 다변화 기여", f"[약세론] {symbol} 단기 변동성 유의"
+
+    _FACTOR_MAP: dict[str, dict[str, float]] = {
+        "NVDA": {"US_MEGA_TECH": 1.0},
+        "MSFT": {"US_MEGA_TECH": 1.0},
+        "AAPL": {"US_MEGA_TECH": 1.0},
+        "AMZN": {"US_MEGA_TECH": 1.0},
+        "GOOGL": {"US_MEGA_TECH": 1.0},
+        "META": {"US_MEGA_TECH": 1.0},
+        "QQQM": {"US_MEGA_TECH": 0.72, "GLOBAL_BROAD": 0.28},
+        "VFV.TO": {"US_MEGA_TECH": 0.34, "GLOBAL_BROAD": 0.66},
+        "XEQT.TO": {"US_MEGA_TECH": 0.16, "CA_FINANCIALS": 0.08, "GLOBAL_BROAD": 0.76},
+        "ZEB.TO": {"CA_FINANCIALS": 1.0},
+        "RY.TO": {"CA_FINANCIALS": 1.0},
+        "XEI.TO": {"CA_ENERGY_DIV": 0.65, "CA_FINANCIALS": 0.35},
+        "SHOP.TO": {"US_MEGA_TECH": 0.55, "GLOBAL_BROAD": 0.45},
+        "CASH.TO": {"CASH_SAFE": 1.0},
+    }
+
+    def compute_overlap_xray(self, usd_cad_rate: float) -> dict[str, Any]:
+        """Quantify hidden cross-PM & ETF underlying factor overlap across the firm."""
+        agents = self.repo.list_agents()
+        total_equity_cad = 0.0
+        factor_cad: dict[str, float] = {}
+        for ag in agents:
+            total_equity_cad += self._quote_price_in_currency(
+                ag.total_value, ag.budget_currency, Currency.CAD, usd_cad_rate
+            )
+            for pos in ag.positions:
+                val_cad = self._quote_price_in_currency(
+                    pos.market_value, pos.currency, Currency.CAD, usd_cad_rate
+                )
+                weights = self._FACTOR_MAP.get(pos.symbol, {"GLOBAL_BROAD": 1.0})
+                for factor, ratio in weights.items():
+                    factor_cad[factor] = factor_cad.get(factor, 0.0) + val_cad * ratio
+
+        factor_pct: dict[str, float] = {}
+        if total_equity_cad > 0:
+            for k, v in factor_cad.items():
+                factor_pct[k] = round((v / total_equity_cad) * 100.0, 2)
+        top_factor = max(factor_pct, key=lambda k: factor_pct[k]) if factor_pct else ""
+        top_factor_pct = factor_pct.get(top_factor, 0.0)
+        return {
+            "factor_exposure_pct": factor_pct,
+            "top_factor": top_factor,
+            "top_factor_pct": top_factor_pct,
+        }
+
+    def reallocate_capital(self) -> dict[str, Any]:
+        """CIO dynamically reallocates up to 10% free cash from laggards/suspended PMs to top PM."""
+        usd_cad = self.orchestrator.market_provider.get_usd_cad_rate()
+        self.supervise_all_agents()
+        agents = self.repo.list_agents()
+        active = [a for a in agents if a.status == AgentStatus.ACTIVE]
+        if len(agents) < 2 or not active:
+            return {"reallocated": False, "reason": "재배분 가능한 활성 에이전트가 부족합니다."}
+
+        # Rank active PMs by risk-adjusted return
+        ranked = sorted(active, key=lambda a: a.return_pct - a.drawdown_pct * 0.5, reverse=True)
+        winner = ranked[0]
+        donors = [a for a in agents if a.agent_id != winner.agent_id and a.cash_balance >= 200.0]
+        if not donors:
+            return {"reallocated": False, "reason": "이체 가능한 여유 현금을 보유한 다른 PM이 없습니다."}
+
+        donor = min(donors, key=lambda a: a.return_pct - a.drawdown_pct * 0.5)
+        move_in_donor_cur = round(min(donor.cash_balance * 0.10, 500.0), 2)
+        if move_in_donor_cur < 50.0:
+            return {"reallocated": False, "reason": "재배분 규모가 최소 기준($50) 미만입니다."}
+
+        move_in_winner_cur = round(
+            self._quote_price_in_currency(
+                move_in_donor_cur, donor.budget_currency, winner.budget_currency, usd_cad
+            ),
+            2,
+        )
+        donor.cash_balance = round(donor.cash_balance - move_in_donor_cur, 2)
+        donor.allocated_budget = round(max(100.0, donor.allocated_budget - move_in_donor_cur), 2)
+        self.mark_to_market(donor, usd_cad)
+
+        winner.cash_balance = round(winner.cash_balance + move_in_winner_cur, 2)
+        winner.allocated_budget = round(winner.allocated_budget + move_in_winner_cur, 2)
+        self.mark_to_market(winner, usd_cad)
+
+        self.repo.save_agent(donor)
+        self.repo.save_agent(winner)
+
+        msg = (
+            f"{donor.name}의 여유 예산 ${move_in_donor_cur:,.2f} {donor.budget_currency.value}를 "
+            f"우수 성과 PM '{winner.name}'(${move_in_winner_cur:,.2f} {winner.budget_currency.value})에게 재배분했습니다."
+        )
+        evt = ChiefSupervisionEvent(
+            agent_id=winner.agent_id,
+            agent_name=winner.name,
+            event_type="CAPITAL_REALLOCATED",
+            reason=msg,
+            metrics={"donor": donor.name, "winner": winner.name, "amount_donor": move_in_donor_cur},
+        )
+        self.repo.save_supervision_event(evt)
+        self.repo.append_audit_log(
+            AuditLogEntry(event_type="CAPITAL_REALLOCATED", symbol=winner.name, summary=msg)
+        )
+        return {"reallocated": True, "message": msg, "donor": donor.name, "winner": winner.name}
+
     def risk_manager_review(
         self,
         desk: InstitutionalDeskConfig,
@@ -740,6 +875,22 @@ class FundManagerEngine:
                     DeskVerdict.WARN,
                     f"[리스크 주의] 팀 합산 {symbol} 비중이 {post_pct:.1f}%로 상한({desk.firm_max_single_symbol_pct:.1f}%)에 근접했습니다.",
                 )
+
+            # Hidden ETF / factor correlation X-Ray check
+            xray = self.compute_overlap_xray(usd_cad_rate)
+            sym_factors = self._FACTOR_MAP.get(symbol, {"GLOBAL_BROAD": 1.0})
+            for factor, ratio in sym_factors.items():
+                if factor == "CASH_SAFE":
+                    continue
+                cur_f_pct = float(xray["factor_exposure_pct"].get(factor, 0.0))
+                add_f_pct = (order_val_cad * ratio / total_equity_cad) * 100.0
+                if (cur_f_pct + add_f_pct) > desk.firm_max_factor_pct and total_equity_cad > order_val_cad * 1.5:
+                    verdict = DeskVerdict.VETO if role.veto_power else DeskVerdict.WARN
+                    return (
+                        verdict,
+                        f"[리스크 X-Ray {'거부(VETO)' if verdict == DeskVerdict.VETO else '경고'}] "
+                        f"숨겨진 '{factor}' 팩터 합산 비중({cur_f_pct + add_f_pct:.1f}%)이 상한({desk.firm_max_factor_pct:.1f}%)을 초과합니다.",
+                    )
 
         prompt = (
             f"너는 CIO로부터 독립된 리스크 매니저다. {agent.name}의 {symbol} {side.value} 주문 승인 여부에 대해 "
@@ -843,8 +994,9 @@ class FundManagerEngine:
             rec: Recommendation | None = proposal.get("rec")
             firm_metrics = self.compute_firm_metrics(usd_cad)
 
-            # 1. Research Analyst Pitch
+            # 1. Research Analyst Pitch & Bull/Bear Debate
             analyst_pitch = self.research_analyst_pitch(desk, proposal, overview, rec)
+            bull_case, bear_case = self.bull_bear_debate(desk, proposal, overview, rec)
             # 2 & 3. PM requests Chief CIO approval
             decision, opinion = self.chief_consult(agent, chief, proposal, overview)
             # 4 & 5. Independent Risk Manager & Compliance Officer reviews
@@ -890,6 +1042,8 @@ class FundManagerEngine:
                 estimated_cost=proposal["estimated_cost_in_budget"],
                 agent_rationale=proposal["rationale"],
                 analyst_pitch=analyst_pitch,
+                bull_case=bull_case,
+                bear_case=bear_case,
                 chief_decision=decision,
                 chief_opinion=opinion,
                 risk_verdict=risk_verdict,
@@ -922,6 +1076,7 @@ class FundManagerEngine:
             "chief": self.repo.get_chief_config().model_dump(mode="json"),
             "desk": self.repo.get_desk_config().model_dump(mode="json"),
             "firm_metrics": self.compute_firm_metrics(usd_cad),
+            "overlap_xray": self.compute_overlap_xray(usd_cad),
             "agents": [a.model_dump(mode="json") for a in self.repo.list_agents()],
             "consultations": [c.model_dump(mode="json") for c in self.repo.list_consultations(25)],
             "supervision_events": [

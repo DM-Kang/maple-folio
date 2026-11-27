@@ -40,54 +40,28 @@
       justify-content: space-between;
       gap: 12px;
     }
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-    }
+    .brand { display: flex; align-items: center; gap: 12px; }
     .brand-logo {
-      width: 36px;
-      height: 36px;
-      border-radius: 10px;
+      width: 36px; height: 36px; border-radius: 10px;
       background: linear-gradient(135deg, var(--maple), #dc2626);
-      display: grid;
-      place-items: center;
-      font-weight: 800;
-      font-size: 18px;
+      display: grid; place-items: center; font-weight: 800; font-size: 18px;
     }
     .brand h1 { margin: 0; font-size: 18px; letter-spacing: -0.02em; }
     .brand small { color: var(--muted); font-size: 12px; display: block; }
-    .header-actions {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      flex-wrap: wrap;
-    }
+    .header-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
     .badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 4px 10px;
-      border-radius: 999px;
-      font-size: 12px;
-      font-weight: 600;
-      border: 1px solid var(--border);
-      background: var(--panel-alt);
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      border: 1px solid var(--border); background: var(--panel-alt);
     }
     .badge.green { color: #86efac; border-color: rgba(34, 197, 94, 0.4); background: rgba(34, 197, 94, 0.12); }
     .badge.amber { color: #fcd34d; border-color: rgba(245, 158, 11, 0.4); background: rgba(245, 158, 11, 0.12); }
     .badge.red { color: #fca5a5; border-color: rgba(239, 68, 68, 0.4); background: rgba(239, 68, 68, 0.12); }
     .badge.blue { color: #7dd3fc; border-color: rgba(56, 189, 248, 0.4); background: rgba(56, 189, 248, 0.12); }
     button {
-      border: 1px solid var(--border);
-      background: var(--panel-alt);
-      color: var(--text);
-      padding: 8px 14px;
-      border-radius: 8px;
-      font-size: 13px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: 0.15s ease;
+      border: 1px solid var(--border); background: var(--panel-alt); color: var(--text);
+      padding: 8px 14px; border-radius: 8px; font-size: 13px; font-weight: 600;
+      cursor: pointer; transition: 0.15s ease;
     }
     button:hover { border-color: var(--accent); }
     button.primary { background: #0284c7; border-color: #38bdf8; color: #fff; }
@@ -95,185 +69,61 @@
     button.danger { background: #991b1b; border-color: #ef4444; color: #fff; }
     button.execute { background: linear-gradient(135deg, #ea580c, #dc2626); border-color: #fb923c; color: #fff; }
     button:disabled { opacity: 0.45; cursor: not-allowed; }
-    main {
-      max-width: 1400px;
-      margin: 0 auto;
-      padding: 20px 24px 60px;
-      display: grid;
-      gap: 20px;
-    }
-    section {
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 18px 20px;
-    }
-    .section-head {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      align-items: center;
-      gap: 10px;
-      margin-bottom: 14px;
-    }
+    main { max-width: 1420px; margin: 0 auto; padding: 20px 24px 60px; display: grid; gap: 20px; }
+    section { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px; }
+    .section-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px; }
     .section-head h2 { margin: 0; font-size: 16px; }
-    .grid-indices {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-      gap: 10px;
-      margin-bottom: 14px;
-    }
-    .stat-card {
-      background: var(--panel-alt);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 12px;
-    }
+    .grid-indices { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-bottom: 14px; }
+    .stat-card { background: var(--panel-alt); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
     .stat-card .label { font-size: 12px; color: var(--muted); }
     .stat-card .val { font-size: 18px; font-weight: 700; margin-top: 4px; }
     .up { color: #4ade80; }
     .down { color: #f87171; }
-    .two-col {
-      display: grid;
-      grid-template-columns: 1.15fr 1fr;
-      gap: 16px;
-    }
-    @media (max-width: 980px) {
-      .two-col { grid-template-columns: 1fr; }
-    }
+    .two-col { display: grid; grid-template-columns: 1.15fr 1fr; gap: 16px; }
+    @media (max-width: 980px) { .two-col { grid-template-columns: 1fr; } }
     .macro-box {
-      background: var(--panel-alt);
-      border-left: 3px solid var(--accent);
-      padding: 12px 14px;
-      border-radius: 8px;
-      font-size: 13.5px;
-      margin-bottom: 14px;
+      background: var(--panel-alt); border-left: 3px solid var(--accent);
+      padding: 12px 14px; border-radius: 8px; font-size: 13.5px; margin-bottom: 14px;
     }
-    .news-list, .sector-list, .proposal-list {
-      display: grid;
-      gap: 10px;
-    }
-    .card {
-      background: var(--panel-alt);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 12px 14px;
-    }
-    .filters {
-      display: flex;
-      gap: 8px;
-      flex-wrap: wrap;
-      align-items: center;
-    }
+    .news-list, .sector-list, .proposal-list { display: grid; gap: 10px; }
+    .card { background: var(--panel-alt); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+    .filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
     select, input {
-      background: #0d1422;
-      color: var(--text);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 7px 10px;
-      font-size: 13px;
+      background: #0d1422; color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 7px 10px; font-size: 13px;
     }
-    .rec-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
-      gap: 14px;
-    }
+    .rec-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 14px; }
     .rec-card {
-      background: var(--panel-alt);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 14px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
+      background: var(--panel-alt); border: 1px solid var(--border); border-radius: 12px;
+      padding: 14px; display: flex; flex-direction: column; gap: 10px;
     }
-    .rec-top {
-      display: flex;
-      justify-content: space-between;
-      align-items: flex-start;
-      gap: 10px;
-    }
+    .rec-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
     .rec-symbol { font-size: 17px; font-weight: 800; }
     .rec-name { font-size: 12px; color: var(--muted); }
     .score-pill {
-      font-size: 18px;
-      font-weight: 800;
-      padding: 4px 10px;
-      border-radius: 10px;
-      background: rgba(56, 189, 248, 0.14);
-      border: 1px solid rgba(56, 189, 248, 0.45);
-      color: #7dd3fc;
-      white-space: nowrap;
+      font-size: 18px; font-weight: 800; padding: 4px 10px; border-radius: 10px;
+      background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.45);
+      color: #7dd3fc; white-space: nowrap;
     }
-    .score-bar-bg {
-      height: 8px;
-      background: #0b101b;
-      border-radius: 999px;
-      overflow: hidden;
-    }
-    .score-bar-fill {
-      height: 100%;
-      border-radius: 999px;
-      background: linear-gradient(90deg, #f59e0b, #22c55e);
-    }
+    .score-bar-bg { height: 8px; background: #0b101b; border-radius: 999px; overflow: hidden; }
+    .score-bar-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #f59e0b, #22c55e); }
     .catalysts { font-size: 12.5px; display: grid; gap: 6px; }
     .catalysts ul { margin: 2px 0 0; padding-left: 18px; }
-    .catalysts li { margin-bottom: 2px; }
-    .order-inline {
-      display: flex;
-      gap: 6px;
-      flex-wrap: wrap;
-      align-items: center;
-      padding-top: 8px;
-      border-top: 1px solid var(--border);
-    }
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 13px;
-    }
-    th, td {
-      text-align: left;
-      padding: 9px 10px;
-      border-bottom: 1px solid var(--border);
-    }
+    .order-inline { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; padding-top: 8px; border-top: 1px solid var(--border); }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
     th { color: var(--muted); font-weight: 600; font-size: 12px; }
     .toast {
-      position: fixed;
-      right: 20px;
-      bottom: 20px;
-      background: #0f172a;
-      border: 1px solid var(--accent);
-      color: var(--text);
-      padding: 12px 16px;
-      border-radius: 10px;
-      font-size: 13px;
-      display: none;
-      z-index: 50;
-      max-width: 420px;
-      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+      position: fixed; right: 20px; bottom: 20px; background: #0f172a; border: 1px solid var(--accent);
+      color: var(--text); padding: 12px 16px; border-radius: 10px; font-size: 13px;
+      display: none; z-index: 60; max-width: 440px; box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
     }
-    .form-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-      gap: 10px;
-      margin-bottom: 12px;
-    }
-    .form-field label {
-      display: block;
-      font-size: 12px;
-      color: var(--muted);
-      margin-bottom: 4px;
-    }
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px; margin-bottom: 12px; }
+    .form-field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
     .form-field input, .form-field select { width: 100%; }
     .pulse-dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: var(--green);
-      display: inline-block;
-      box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7);
-      animation: pulse-live 1.8s infinite;
+      width: 8px; height: 8px; border-radius: 50%; background: var(--green); display: inline-block;
+      box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7); animation: pulse-live 1.8s infinite;
     }
     @keyframes pulse-live {
       0% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7); }
@@ -281,41 +131,31 @@
       100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0); }
     }
     .tab-nav {
-      position: sticky;
-      top: 66px;
-      z-index: 15;
-      background: rgba(11, 16, 27, 0.94);
-      backdrop-filter: blur(10px);
-      border-bottom: 1px solid var(--border);
-      padding: 10px 24px;
-      display: flex;
-      gap: 8px;
-      flex-wrap: wrap;
-      justify-content: center;
+      position: sticky; top: 66px; z-index: 15;
+      background: rgba(11, 16, 27, 0.94); backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border); padding: 10px 24px;
+      display: flex; gap: 8px; flex-wrap: wrap; justify-content: center;
     }
     .tab-btn {
-      background: var(--panel);
-      border: 1px solid var(--border);
-      color: var(--muted);
-      padding: 8px 16px;
-      border-radius: 10px;
-      font-size: 13.5px;
-      font-weight: 600;
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      transition: 0.15s ease;
+      background: var(--panel); border: 1px solid var(--border); color: var(--muted);
+      padding: 8px 15px; border-radius: 10px; font-size: 13px; font-weight: 600;
+      cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
     }
     .tab-btn:hover { color: var(--text); border-color: var(--accent); }
     .tab-btn.active {
       background: linear-gradient(135deg, rgba(2, 132, 199, 0.32), rgba(56, 189, 248, 0.16));
-      border-color: var(--accent);
-      color: #fff;
-      box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.25);
+      border-color: var(--accent); color: #fff;
     }
     .tab-panel { display: none; }
     .tab-panel.active { display: block; }
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(6, 9, 17, 0.9); backdrop-filter: blur(6px);
+      z-index: 100; display: none; place-items: center; padding: 20px;
+    }
+    .modal-card {
+      background: var(--panel); border: 1px solid var(--accent); border-radius: 14px;
+      padding: 24px; max-width: 380px; width: 100%; display: grid; gap: 12px;
+    }
   </style>
 </head>
 <body>
@@ -324,412 +164,371 @@
       <div class="brand-logo">M</div>
       <div>
         <h1>MapleFolio — Wealthsimple TFSA 투자 매니저</h1>
-        <small>0~100% 다요인 추천 · 시장/뉴스 브리핑 · TFSA 가드레일 · 최종 승인 기반 주문</small>
+        <small>0~100% 다요인 추천 · 6단계 펀드매니저 · 백테스트/TFSA 플래너 · 알림/원격승인</small>
       </div>
     </div>
     <div class="header-actions">
       <span id="liveSyncBadge" class="badge green"><span class="pulse-dot"></span>실시간 자동 업데이트</span>
       <span id="modeBadge" class="badge amber">DRY-RUN 시뮬레이션</span>
       <span id="tfsaRoomBadge" class="badge blue">TFSA 잔여 한도: -</span>
+      <button id="lockBtn" style="display:none;" onclick="logoutPin()">잠금</button>
     </div>
   </header>
 
   <nav class="tab-nav" role="tablist" aria-label="기능 탭">
-    <button class="tab-btn active" data-tab="tab-market" onclick="switchTab('tab-market')">시장 · 뉴스</button>
-    <button class="tab-btn" data-tab="tab-recs" onclick="switchTab('tab-recs')">종목 추천 (0~100%)</button>
-    <button class="tab-btn" data-tab="tab-orders" onclick="switchTab('tab-orders')">주문 승인 큐 <span id="tabOrdersCount" class="badge amber" style="padding:1px 7px;font-size:11px;">0</span></button>
+    <button class="tab-btn active" data-tab="tab-market" onclick="switchTab('tab-market')">시장 · 뉴스 · 캘린더</button>
+    <button class="tab-btn" data-tab="tab-recs" onclick="switchTab('tab-recs')">종목 추천 · 검색</button>
+    <button class="tab-btn" data-tab="tab-orders" onclick="switchTab('tab-orders')">주문 승인 큐 · 알림 <span id="tabOrdersCount" class="badge amber" style="padding:1px 7px;font-size:11px;">0</span></button>
     <button class="tab-btn" data-tab="tab-fm" onclick="switchTab('tab-fm')">펀드 매니저 모드 <span id="tabFmCount" class="badge blue" style="padding:1px 7px;font-size:11px;">0</span></button>
-    <button class="tab-btn" data-tab="tab-portfolio" onclick="switchTab('tab-portfolio')">포트폴리오 · 연동/설정</button>
+    <button class="tab-btn" data-tab="tab-analytics" onclick="switchTab('tab-analytics')">분석 · 백테스트 · TFSA</button>
+    <button class="tab-btn" data-tab="tab-portfolio" onclick="switchTab('tab-portfolio')">포트폴리오 · 연동/보안</button>
   </nav>
 
   <main>
-    <!-- 1. Market Overview & News -->
+    <!-- 1. Market Overview, News & Economic Calendar -->
     <div id="tab-market" class="tab-panel active">
-    <section>
-      <div class="section-head">
-        <h2>1. 전체 주식시장 판세 &amp; 주요 뉴스</h2>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-          <span id="dataSourceBadge" class="badge blue">데이터 소스 확인 중...</span>
-          <span id="regimeBadge" class="badge blue">분석 중...</span>
+      <section>
+        <div class="section-head">
+          <h2>1. 전체 주식시장 판세 · 주요 뉴스 · 이벤트 캘린더</h2>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <span id="dataSourceBadge" class="badge blue">데이터 소스 확인 중...</span>
+            <span id="regimeBadge" class="badge blue">분석 중...</span>
+          </div>
         </div>
-      </div>
-      <div id="macroSummary" class="macro-box">시장 데이터를 불러오는 중입니다...</div>
-      <div id="indicesGrid" class="grid-indices"></div>
-      <div class="two-col">
-        <div>
-          <h3 style="margin: 0 0 8px; font-size: 14px; color: var(--muted);">주요 금융 뉴스 &amp; 호재/악재</h3>
-          <div id="newsList" class="news-list"></div>
+        <div id="macroSummary" class="macro-box">시장 데이터를 불러오는 중입니다...</div>
+        <div id="indicesGrid" class="grid-indices"></div>
+        <div class="two-col">
+          <div>
+            <h3 style="margin:0 0 8px;font-size:14px;color:var(--muted);">주요 금융 뉴스 &amp; 호재/악재</h3>
+            <div id="newsList" class="news-list"></div>
+          </div>
+          <div>
+            <h3 style="margin:0 0 8px;font-size:14px;color:var(--muted);">섹터별 흐름</h3>
+            <div id="sectorList" class="sector-list" style="margin-bottom:14px;"></div>
+            <h3 style="margin:0 0 8px;font-size:14px;color:var(--muted);">BoC/Fed 금리 · CPI · 실적/배당 캘린더</h3>
+            <div id="calendarList" class="news-list"></div>
+          </div>
         </div>
-        <div>
-          <h3 style="margin: 0 0 8px; font-size: 14px; color: var(--muted);">섹터별 흐름</h3>
-          <div id="sectorList" class="sector-list"></div>
-        </div>
-      </div>
-    </section>
+      </section>
     </div>
 
-    <!-- 2. Recommendations (0~100%) -->
+    <!-- 2. Recommendations, Ticker Search & Watchlist -->
     <div id="tab-recs" class="tab-panel">
-    <section>
-      <div class="section-head">
-        <h2>2. Wealthsimple TFSA 추천 종목 (0~100%)</h2>
-        <div class="filters">
-          <select id="filterType" onchange="loadRecommendations()">
-            <option value="">전체 자산유형</option>
-            <option value="ETF">ETF</option>
-            <option value="STOCK">주식 (STOCK)</option>
-            <option value="FUND">펀드 (FUND)</option>
-          </select>
-          <select id="filterCurrency" onchange="loadRecommendations()">
-            <option value="">전체 통화</option>
-            <option value="CAD">CAD (환전수수료 0%)</option>
-            <option value="USD">USD</option>
-          </select>
-          <input id="filterMinScore" type="number" min="0" max="100" value="0" style="width:110px" onchange="loadRecommendations()" title="최소 추천도(%)" />
+      <section>
+        <div class="section-head">
+          <h2>2. Wealthsimple TFSA 추천 종목 (0~100%) &amp; 자유 티커 검색</h2>
+          <div class="filters">
+            <select id="filterType" onchange="loadRecommendations()">
+              <option value="">전체 자산유형</option>
+              <option value="ETF">ETF</option>
+              <option value="STOCK">주식 (STOCK)</option>
+              <option value="FUND">펀드 (FUND)</option>
+            </select>
+            <select id="filterCurrency" onchange="loadRecommendations()">
+              <option value="">전체 통화</option>
+              <option value="CAD">CAD (환전수수료 0%)</option>
+              <option value="USD">USD</option>
+            </select>
+            <input id="filterMinScore" type="number" min="0" max="100" value="0" style="width:95px" onchange="loadRecommendations()" title="최소 추천도(%)" />
+          </div>
         </div>
-      </div>
-      <div id="recGrid" class="rec-grid"></div>
-    </section>
+
+        <div class="card" style="margin-bottom:14px;border-left:3px solid var(--accent);">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <input id="tickerSearchInput" type="text" placeholder="TSX/US 티커 또는 회사명 검색 (예: TD.TO, AAPL, VGRO.TO)" style="flex:1;min-width:240px;" />
+            <button class="primary" onclick="searchTickers()">티커 검색</button>
+          </div>
+          <div id="tickerSearchResults" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;"></div>
+          <div id="watchlistBar" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;font-size:12px;"></div>
+        </div>
+
+        <div id="recGrid" class="rec-grid"></div>
+      </section>
     </div>
 
-    <!-- 3. Human-in-the-Loop Approval Queue -->
+    <!-- 3. Approval Queue & Multi-Channel Alerts -->
     <div id="tab-orders" class="tab-panel">
-    <section>
-      <div class="section-head">
-        <h2>3. Human-in-the-Loop 주문 승인 큐 (최종 승인 없이 실행 불가)</h2>
-        <span class="badge amber">승인 잠금장치 + SHA-256 지문 검증 활성</span>
-      </div>
-      <div id="proposalList" class="proposal-list"></div>
-    </section>
-    </div>
-
-    <!-- 4. Portfolio & TFSA Guardrail Settings -->
-    <div id="tab-portfolio" class="tab-panel">
-    <section>
-      <div class="section-head">
-        <h2>4. 내 Wealthsimple TFSA 포트폴리오 &amp; 가드레일 설정</h2>
-        <span id="equityBadge" class="badge green">총 자산: -</span>
-      </div>
-      <div class="two-col">
-        <div>
-          <div style="overflow-x:auto;">
-            <table>
-              <thead>
-                <tr>
-                  <th>티커</th>
-                  <th>수량</th>
-                  <th>평균단가</th>
-                  <th>현재가</th>
-                  <th>평가액(CAD)</th>
-                  <th>손익</th>
-                  <th>비중</th>
-                </tr>
-              </thead>
-              <tbody id="holdingsBody"></tbody>
-            </table>
-          </div>
-          <h3 style="margin: 16px 0 8px; font-size: 14px; color: var(--muted);">최근 감사 로그</h3>
-          <div id="auditList" class="news-list"></div>
+      <section>
+        <div class="section-head">
+          <h2>3. Human-in-the-Loop 주문 승인 큐 &amp; 모바일 알림/브리핑</h2>
+          <span class="badge amber">승인 잠금장치 + SHA-256 지문 검증 활성</span>
         </div>
-        <div class="card">
-          <h3 style="margin: 0 0 10px; font-size: 14px;">TFSA 가드레일 &amp; 계좌 설정</h3>
-          <div class="form-grid">
-            <div class="form-field">
-              <label>잔여 TFSA 기여 한도 (CAD)</label>
-              <input id="setTfsaRoom" type="number" step="100" />
-            </div>
-            <div class="form-field">
-              <label>1회 최대 주문 한도 (CAD)</label>
-              <input id="setMaxOrder" type="number" step="100" />
-            </div>
-            <div class="form-field">
-              <label>단일 종목 권장 최대 비중 (%)</label>
-              <input id="setMaxWeight" type="number" step="1" />
-            </div>
-            <div class="form-field">
-              <label>투자 성향</label>
-              <select id="setRiskProfile">
-                <option value="CONSERVATIVE">안정형 (CONSERVATIVE)</option>
-                <option value="BALANCED">균형형 (BALANCED)</option>
-                <option value="AGGRESSIVE">성장형 (AGGRESSIVE)</option>
-              </select>
-            </div>
-            <div class="form-field">
-              <label>Wealthsimple USD 계좌 보유</label>
-              <select id="setUsdAccount">
-                <option value="false">미보유 (1.5% 환전수수료 반영)</option>
-                <option value="true">보유 (USD 직접결제)</option>
-              </select>
-            </div>
-            <div class="form-field">
-              <label>시뮬레이션 모드 (Dry-Run)</label>
-              <select id="setDryRun">
-                <option value="true">DRY-RUN 활성 (안전)</option>
-                <option value="false">LIVE 모드 (자격증명 필요)</option>
-              </select>
-            </div>
-          </div>
-          <button class="primary" onclick="saveSettings()">설정 저장 및 추천 재계산</button>
+        <div id="proposalList" class="proposal-list" style="margin-bottom:18px;"></div>
 
-          <hr style="border:0;border-top:1px solid var(--border);margin:16px 0;" />
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
-            <h3 style="margin:0;font-size:14px;">Wealthsimple TFSA 실계좌 연동 (SnapTrade)</h3>
-            <span id="wsStatusBadge" class="badge amber">DISCONNECTED</span>
+        <div class="two-col">
+          <div class="card">
+            <h3 style="margin:0 0 10px;font-size:14px;">Telegram / Discord / Slack 알림 연동</h3>
+            <div class="form-grid">
+              <div class="form-field">
+                <label>Telegram Bot Token</label>
+                <input id="notiTgToken" type="password" placeholder="123456:ABC... (암호화 저장)" />
+              </div>
+              <div class="form-field">
+                <label>Telegram Chat ID</label>
+                <input id="notiTgChat" type="text" placeholder="예: 123456789" />
+              </div>
+              <div class="form-field">
+                <label>Discord Webhook URL</label>
+                <input id="notiDiscord" type="password" placeholder="https://discord.com/api/webhooks/..." />
+              </div>
+              <div class="form-field">
+                <label>Slack Webhook URL</label>
+                <input id="notiSlack" type="password" placeholder="https://hooks.slack.com/services/..." />
+              </div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="primary" onclick="saveNotifications()">알림 설정 저장</button>
+              <button onclick="testNotification()">테스트 알림 발송</button>
+              <span id="notiStatusText" class="badge blue">미설정</span>
+            </div>
           </div>
-          <div class="form-grid">
-            <div class="form-field">
-              <label>SnapTrade Client ID</label>
-              <input id="wsClientId" type="text" placeholder="SnapTrade Client ID" />
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+              <h3 style="margin:0;font-size:14px;">AI 데일리 브리핑 리포트</h3>
+              <button class="approve" onclick="sendDailyBriefing()">데일리 브리핑 생성 · 발송</button>
             </div>
-            <div class="form-field">
-              <label>SnapTrade Consumer Key</label>
-              <input id="wsConsumerKey" type="password" placeholder="Consumer Key (암호화 저장)" />
-            </div>
-            <div class="form-field">
-              <label>SnapTrade User ID</label>
-              <input id="wsUserId" type="text" value="maple-tfsa-user" />
-            </div>
-            <div class="form-field">
-              <label>실거래 주문 허용</label>
-              <select id="wsLiveEnabled">
-                <option value="false">조회 전용 (안전)</option>
-                <option value="true">승인 후 실주문 허용</option>
-              </select>
-            </div>
-          </div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
-            <button onclick="saveWsKeys()">1. 키 저장</button>
-            <button onclick="registerSnapTradeUser()">2. SnapTrade 유저 등록</button>
-            <button class="primary" onclick="openWsPortal()">3. Wealthsimple 로그인 포털 열기</button>
-            <button onclick="fetchWsAccounts()">4. 내 TFSA 계좌 불러오기</button>
-          </div>
-          <div id="wsPortalLinkBox" style="font-size:12px;color:#7dd3fc;margin-bottom:8px;word-break:break-all;"></div>
-          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-            <select id="wsAccountSelect" style="flex:1;min-width:200px;">
-              <option value="">연결된 계좌를 불러오세요</option>
-            </select>
-            <button class="approve" onclick="selectWsAccount()">계좌 선택 저장</button>
+            <pre id="dailyBriefingBox" style="white-space:pre-wrap;font-family:inherit;font-size:12.5px;color:#cbd5e1;margin:0;background:#0d1422;padding:10px;border-radius:8px;border:1px solid var(--border);">버튼을 눌러 오늘의 시장·TFSA·펀드매니저 데일리 브리핑을 생성하세요.</pre>
           </div>
         </div>
-      </div>
-    </section>
+      </section>
     </div>
 
-    <!-- 5. Hierarchical Fund Manager Mode -->
+    <!-- 4. Hierarchical 6-Role Fund Manager Mode -->
     <div id="tab-fm" class="tab-panel">
-    <section>
-      <div class="section-head">
-        <h2>5. 펀드 매니저 모드 (대장 에이전트 감시 · 부하 매니저 자율 운용)</h2>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-          <span id="fmModeBadge" class="badge amber">수동 사이클 모드</span>
-          <button onclick="syncAiModels(true)">AI 모델 실시간 동기화</button>
-          <button class="primary" onclick="runFundManagerCycle()">전체 팀 운용·감시 사이클 실행</button>
-        </div>
-      </div>
-
-      <div id="aiModelSyncStatus" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;"></div>
-
-      <!-- Institutional 6-Role Pipeline + Firm-Wide Metrics -->
-      <div class="macro-box" style="margin-bottom:12px;">
-        <strong>기관형 6단계 운용·통제 파이프라인:</strong>
-        1. 리서치 애널리스트 피치 → 2. 부하 PM 의사결정 → 3. 대장 CIO 승인 → 4. 독립 리스크 매니저 (VETO권) → 5. TFSA 준법감시인 (VETO권) → 6. 실행 트레이더 집행
-        <div id="firmMetricsBar" style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap;"></div>
-      </div>
-
-      <!-- Specialist Desks (Risk / Compliance / Research Analyst / Execution Trader) -->
-      <div class="card" style="margin-bottom:14px;border-left:3px solid var(--accent);">
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
-          <strong style="font-size:14px;">전문 데스크 통제 설정 (독립 리스크 · TFSA 준법감시 · 리서치 애널리스트 · 실행 트레이더)</strong>
-          <button class="primary" onclick="saveDeskConfig()">전문 데스크 설정 저장</button>
-        </div>
-        <div class="form-grid">
-          <div class="form-field">
-            <label>팀 합산 단일 종목 최대 비중 (%)</label>
-            <input id="deskMaxSymbolPct" type="number" step="1" min="5" max="100" />
-          </div>
-          <div class="form-field">
-            <label>최대 허용 변동성 (%)</label>
-            <input id="deskMaxVolPct" type="number" step="1" min="5" max="100" />
-          </div>
-          <div class="form-field">
-            <label>팀 합산 일일 거래 상한 (CRA)</label>
-            <input id="deskMaxFirmTrades" type="number" min="1" max="200" />
-          </div>
-          <div class="form-field">
-            <label>지정가(LIMIT) 권장 기준 (CAD)</label>
-            <input id="deskLimitAbove" type="number" step="100" min="100" />
-          </div>
-          <div class="form-field">
-            <label>독립 리스크 매니저 거부권</label>
-            <select id="deskRiskVeto">
-              <option value="true">VETO 활성 (초과 시 차단)</option>
-              <option value="false">경고(WARN)만 표시</option>
-            </select>
-          </div>
-          <div class="form-field">
-            <label>TFSA 준법감시인 거부권</label>
-            <select id="deskCompVeto">
-              <option value="true">VETO 활성 (위반 시 차단)</option>
-              <option value="false">경고(WARN)만 표시</option>
-            </select>
-          </div>
-          <div class="form-field">
-            <label>리서치 애널리스트 AI</label>
-            <select id="deskAnalystProvider" onchange="populateModelOptions('deskAnalystProvider', 'deskAnalystModel')"></select>
-          </div>
-          <div class="form-field">
-            <label>리서치 AI 모델</label>
-            <select id="deskAnalystModel"></select>
+      <section>
+        <div class="section-head">
+          <h2>4. 기관형 펀드 매니저 모드 (6단계 운용 · 감시 · 강세/약세 토론 · X-Ray)</h2>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <span id="fmModeBadge" class="badge amber">수동 사이클 모드</span>
+            <button onclick="syncAiModels(true)">AI 모델 실시간 동기화</button>
+            <button onclick="reallocateCapital()">CIO 우수PM 자본 재배분</button>
+            <button class="primary" onclick="runFundManagerCycle()">전체 팀 운용·감시 사이클 실행</button>
           </div>
         </div>
-      </div>
 
-      <!-- Chief CIO Config -->
-      <div class="card" style="margin-bottom:14px;border-left:3px solid var(--maple);">
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
-          <strong style="font-size:14.5px;">대장 에이전트 (Chief CIO) — 총괄 감시 · 의견 제시 · 사전 승인 · 이상행동/손실 자동 중지</strong>
-          <button class="primary" onclick="saveChiefConfig()">대장 설정 저장</button>
-        </div>
-        <div class="form-grid">
-          <div class="form-field">
-            <label>대장 AI 제공자</label>
-            <select id="chiefProvider" onchange="populateModelOptions('chiefProvider', 'chiefModel')"></select>
-          </div>
-          <div class="form-field">
-            <label>대장 AI 모델 (실시간 동기화)</label>
-            <select id="chiefModel"></select>
-          </div>
-          <div class="form-field">
-            <label>승인 심사 엄격도</label>
-            <select id="chiefStrictness">
-              <option value="STRICT">STRICT (엄격 심사)</option>
-              <option value="BALANCED">BALANCED (균형 심사)</option>
-              <option value="FLEXIBLE">FLEXIBLE (유연 심사)</option>
-            </select>
-          </div>
-          <div class="form-field">
-            <label>전역 최대 낙폭 중지 한도 (%)</label>
-            <input id="chiefMaxDd" type="number" step="0.5" min="1" max="90" />
-          </div>
-          <div class="form-field">
-            <label>일일 이상매매 차단 한도 (회)</label>
-            <input id="chiefAnomalyTrades" type="number" min="1" max="100" />
-          </div>
-          <div class="form-field">
-            <label>연속 반려 중지 한도 (회)</label>
-            <input id="chiefAnomalyRejections" type="number" min="1" max="20" />
-          </div>
-          <div class="form-field">
-            <label>손실/이상행동 자동 중지</label>
-            <select id="chiefAutoSuspend">
-              <option value="true">활성 (권장)</option>
-              <option value="false">비활성</option>
-            </select>
-          </div>
-          <div class="form-field">
-            <label>백그라운드 자동 운용</label>
-            <select id="chiefAutoRun">
-              <option value="false">수동/버튼 실행</option>
-              <option value="true">실시간 루프 자동 실행</option>
-            </select>
-          </div>
-        </div>
-        <div class="form-field">
-          <label>대장 지시사항 (심사 기준)</label>
-          <input id="chiefInstructions" type="text" placeholder="예: TFSA 비과세 효율과 손실 방어를 최우선으로 심사하라" />
-        </div>
-      </div>
+        <div id="aiModelSyncStatus" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;"></div>
 
-      <!-- Subordinate Fund Managers Grid -->
-      <h3 style="margin:0 0 8px;font-size:14px;color:var(--muted);">부하 펀드 매니저 에이전트 (개별 예산 운용)</h3>
-      <div id="agentGrid" class="rec-grid" style="margin-bottom:16px;"></div>
+        <div class="macro-box" style="margin-bottom:12px;">
+          <strong>기관형 6단계 파이프라인:</strong>
+          1. 리서치 애널리스트(강세/약세 토론) → 2. 부하 PM 발의 → 3. 대장 CIO 승인 → 4. 독립 리스크(X-Ray VETO) → 5. TFSA 준법감시(VETO) → 6. 실행 트레이더 집행
+          <div id="firmMetricsBar" style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap;"></div>
+          <div id="overlapXrayBar" style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap;"></div>
+        </div>
 
-      <!-- Add / Edit Agent Form + Consultation & Supervision Logs -->
-      <div class="two-col">
-        <div class="card">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-            <strong id="agentFormTitle" style="font-size:14px;">새 부하 에이전트 추가 / 세팅</strong>
-            <button onclick="resetAgentForm()">초기화</button>
+        <div class="card" style="margin-bottom:14px;border-left:3px solid var(--accent);">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+            <strong style="font-size:14px;">전문 데스크 통제 설정 (독립 리스크 X-Ray · TFSA 준법감시 · 애널리스트 · 트레이더)</strong>
+            <button class="primary" onclick="saveDeskConfig()">전문 데스크 설정 저장</button>
           </div>
-          <input id="editAgentId" type="hidden" value="" />
           <div class="form-grid">
-            <div class="form-field">
-              <label>에이전트 이름</label>
-              <input id="agtName" type="text" placeholder="예: 미국 AI 모멘텀 매니저" />
-            </div>
-            <div class="form-field">
-              <label>투자 성향</label>
-              <select id="agtPersonality"></select>
-            </div>
-            <div class="form-field">
-              <label>AI 제공자</label>
-              <select id="agtProvider" onchange="populateModelOptions('agtProvider', 'agtModel')"></select>
-            </div>
-            <div class="form-field">
-              <label>AI 모델 (실시간 동기화)</label>
-              <select id="agtModel"></select>
-            </div>
-            <div class="form-field">
-              <label>할당 예산 금액</label>
-              <input id="agtBudget" type="number" step="100" min="100" value="2000" />
-            </div>
-            <div class="form-field">
-              <label>예산 통화 (CAD / USD)</label>
-              <select id="agtCurrency">
-                <option value="CAD">CAD (캐나다 달러)</option>
-                <option value="USD">USD (미국 달러)</option>
-              </select>
-            </div>
-            <div class="form-field">
-              <label>최대 허용 낙폭 (%)</label>
-              <input id="agtMaxDd" type="number" step="0.5" min="1" max="90" value="10" />
-            </div>
-            <div class="form-field">
-              <label>1회 최대 투자 비중 (%)</label>
-              <input id="agtMaxTradePct" type="number" step="1" min="5" max="100" value="35" />
-            </div>
-            <div class="form-field">
-              <label>일일 최대 거래 횟수</label>
-              <input id="agtMaxDailyTrades" type="number" min="1" max="50" value="3" />
-            </div>
-            <div class="form-field">
-              <label>최소 추천도 기준 (%)</label>
-              <input id="agtMinScore" type="number" min="0" max="100" value="60" />
-            </div>
-            <div class="form-field">
-              <label>허용 자산 통화</label>
-              <select id="agtAllowedCurrencies">
-                <option value="CAD,USD">CAD + USD 모두</option>
-                <option value="CAD">CAD 전용 (환전수수료 0%)</option>
-                <option value="USD">USD 전용</option>
-              </select>
-            </div>
-            <div class="form-field">
-              <label>실행 정책</label>
-              <select id="agtExecPolicy">
-                <option value="PAPER_AUTONOMOUS">예산 시뮬레이션 자율 실행 (PAPER)</option>
-                <option value="HUMAN_FINAL_GATE">대장 승인 후 내 최종승인 큐 전송</option>
-                <option value="LIVE_AUTONOMOUS">실계좌 자율 연동 (전역 LIVE 시)</option>
-              </select>
-            </div>
+            <div class="form-field"><label>팀 단일 종목 상한 (%)</label><input id="deskMaxSymbolPct" type="number" step="1" min="5" max="100" /></div>
+            <div class="form-field"><label>숨은 팩터(X-Ray) 상한 (%)</label><input id="deskMaxFactorPct" type="number" step="1" min="10" max="100" /></div>
+            <div class="form-field"><label>최대 허용 변동성 (%)</label><input id="deskMaxVolPct" type="number" step="1" min="5" max="100" /></div>
+            <div class="form-field"><label>팀 일일 거래 상한 (CRA)</label><input id="deskMaxFirmTrades" type="number" min="1" max="200" /></div>
+            <div class="form-field"><label>지정가(LIMIT) 기준 (CAD)</label><input id="deskLimitAbove" type="number" step="100" min="100" /></div>
+            <div class="form-field"><label>독립 리스크 거부권</label><select id="deskRiskVeto"><option value="true">VETO 활성</option><option value="false">경고만</option></select></div>
+            <div class="form-field"><label>TFSA 준법감시 거부권</label><select id="deskCompVeto"><option value="true">VETO 활성</option><option value="false">경고만</option></select></div>
+            <div class="form-field"><label>리서치 애널리스트 AI</label><select id="deskAnalystProvider" onchange="populateModelOptions('deskAnalystProvider', 'deskAnalystModel')"></select></div>
+            <div class="form-field"><label>리서치 AI 모델</label><select id="deskAnalystModel"></select></div>
           </div>
-          <div class="form-field" style="margin-bottom:10px;">
-            <label>에이전트 전략 메모 / 추가 지시사항</label>
-            <input id="agtInstructions" type="text" placeholder="예: XEQT.TO와 VFV.TO 중심으로 분할 매수" />
-          </div>
-          <button class="approve" onclick="saveAgentForm()">에이전트 저장</button>
         </div>
 
-        <div>
-          <h3 style="margin:0 0 8px;font-size:14px;color:var(--muted);">대장 ↔ 부하 에이전트 협의 및 승인 내역</h3>
-          <div id="consultationList" class="news-list" style="margin-bottom:14px;"></div>
-          <h3 style="margin:0 0 8px;font-size:14px;color:var(--muted);">대장 감시 · 활동 중지 로그</h3>
-          <div id="supervisionList" class="news-list"></div>
+        <div class="card" style="margin-bottom:14px;border-left:3px solid var(--maple);">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+            <strong style="font-size:14.5px;">대장 에이전트 (Chief CIO) — 총괄 감시 · 사전 승인 · 손실/이상행동 자동 중지</strong>
+            <button class="primary" onclick="saveChiefConfig()">대장 설정 저장</button>
+          </div>
+          <div class="form-grid">
+            <div class="form-field"><label>대장 AI 제공자</label><select id="chiefProvider" onchange="populateModelOptions('chiefProvider', 'chiefModel')"></select></div>
+            <div class="form-field"><label>대장 AI 모델 (실시간 동기화)</label><select id="chiefModel"></select></div>
+            <div class="form-field"><label>승인 심사 엄격도</label><select id="chiefStrictness"><option value="STRICT">STRICT</option><option value="BALANCED">BALANCED</option><option value="FLEXIBLE">FLEXIBLE</option></select></div>
+            <div class="form-field"><label>전역 최대 낙폭 한도 (%)</label><input id="chiefMaxDd" type="number" step="0.5" min="1" max="90" /></div>
+            <div class="form-field"><label>일일 이상매매 한도 (회)</label><input id="chiefAnomalyTrades" type="number" min="1" max="100" /></div>
+            <div class="form-field"><label>연속 반려 중지 한도 (회)</label><input id="chiefAnomalyRejections" type="number" min="1" max="20" /></div>
+            <div class="form-field"><label>자동 중지</label><select id="chiefAutoSuspend"><option value="true">활성</option><option value="false">비활성</option></select></div>
+            <div class="form-field"><label>백그라운드 자동 운용</label><select id="chiefAutoRun"><option value="false">수동/버튼 실행</option><option value="true">실시간 자동 실행</option></select></div>
+          </div>
+          <div class="form-field"><label>대장 지시사항</label><input id="chiefInstructions" type="text" placeholder="심사 기준 입력" /></div>
         </div>
-      </div>
-    </section>
+
+        <h3 style="margin:0 0 8px;font-size:14px;color:var(--muted);">부하 펀드 매니저 에이전트 (개별 예산 운용)</h3>
+        <div id="agentGrid" class="rec-grid" style="margin-bottom:16px;"></div>
+
+        <div class="two-col">
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+              <strong id="agentFormTitle" style="font-size:14px;">새 부하 에이전트 추가 / 세팅</strong>
+              <button onclick="resetAgentForm()">초기화</button>
+            </div>
+            <input id="editAgentId" type="hidden" value="" />
+            <div class="form-grid">
+              <div class="form-field"><label>에이전트 이름</label><input id="agtName" type="text" placeholder="예: 미국 AI 모멘텀 매니저" /></div>
+              <div class="form-field"><label>투자 성향</label><select id="agtPersonality"></select></div>
+              <div class="form-field"><label>AI 제공자</label><select id="agtProvider" onchange="populateModelOptions('agtProvider', 'agtModel')"></select></div>
+              <div class="form-field"><label>AI 모델 (실시간 동기화)</label><select id="agtModel"></select></div>
+              <div class="form-field"><label>할당 예산</label><input id="agtBudget" type="number" step="100" min="100" value="2000" /></div>
+              <div class="form-field"><label>예산 통화</label><select id="agtCurrency"><option value="CAD">CAD</option><option value="USD">USD</option></select></div>
+              <div class="form-field"><label>최대 낙폭 (%)</label><input id="agtMaxDd" type="number" step="0.5" min="1" max="90" value="10" /></div>
+              <div class="form-field"><label>1회 최대 비중 (%)</label><input id="agtMaxTradePct" type="number" step="1" min="5" max="100" value="35" /></div>
+              <div class="form-field"><label>일일 거래 한도</label><input id="agtMaxDailyTrades" type="number" min="1" max="50" value="3" /></div>
+              <div class="form-field"><label>최소 추천도 (%)</label><input id="agtMinScore" type="number" min="0" max="100" value="60" /></div>
+              <div class="form-field"><label>허용 통화</label><select id="agtAllowedCurrencies"><option value="CAD,USD">CAD + USD</option><option value="CAD">CAD 전용</option><option value="USD">USD 전용</option></select></div>
+              <div class="form-field"><label>실행 정책</label><select id="agtExecPolicy"><option value="PAPER_AUTONOMOUS">예산 시뮬레이션 자율</option><option value="HUMAN_FINAL_GATE">내 최종승인 큐 전송</option><option value="LIVE_AUTONOMOUS">실계좌 자율 연동</option></select></div>
+            </div>
+            <div class="form-field" style="margin-bottom:10px;"><label>전략 메모</label><input id="agtInstructions" type="text" placeholder="세부 전략 입력" /></div>
+            <button class="approve" onclick="saveAgentForm()">에이전트 저장</button>
+          </div>
+          <div>
+            <h3 style="margin:0 0 8px;font-size:14px;color:var(--muted);">6단계 팀 협의 · 강세/약세 토론 내역</h3>
+            <div id="consultationList" class="news-list" style="margin-bottom:14px;"></div>
+            <h3 style="margin:0 0 8px;font-size:14px;color:var(--muted);">대장 감시 · 활동 중지 · 재배분 로그</h3>
+            <div id="supervisionList" class="news-list"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- 5. Analytics, Backtest, Monte Carlo, Rebalancer, Dividends & TFSA Ledger -->
+    <div id="tab-analytics" class="tab-panel">
+      <section>
+        <div class="section-head">
+          <h2>5. 수익률 백테스트 · 몬테카를로 · 목표 비중 리밸런서 · 배당/DRIP · TFSA 입출금 원장</h2>
+        </div>
+
+        <div class="two-col" style="margin-bottom:16px;">
+          <div class="card">
+            <h3 style="margin:0 0 8px;font-size:14px;">전략 백테스트 &amp; 몬테카를로 시뮬레이션</h3>
+            <div class="form-grid">
+              <div class="form-field"><label>포트폴리오 비중 (예: XEQT.TO:50,VFV.TO:30,ZEB.TO:20)</label><input id="btWeights" type="text" value="XEQT.TO:50,VFV.TO:30,ZEB.TO:20" /></div>
+              <div class="form-field"><label>벤치마크</label><select id="btBenchmark"><option value="XEQT.TO">XEQT.TO</option><option value="VFV.TO">VFV.TO (S&amp;P 500)</option><option value="^GSPTSE">S&amp;P/TSX</option></select></div>
+              <div class="form-field"><label>초기 자본 (CAD)</label><input id="btCapital" type="number" value="10000" /></div>
+            </div>
+            <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
+              <button class="primary" onclick="runBacktestAndMc()">백테스트 · 몬테카를로 실행</button>
+            </div>
+            <div id="btMetrics" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;"></div>
+            <div id="btChart" style="background:#0b101b;border:1px solid var(--border);border-radius:10px;padding:10px;min-height:170px;"></div>
+          </div>
+
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+              <h3 style="margin:0;font-size:14px;">목표 비중 리밸런서 (Passiv 스타일)</h3>
+              <button class="approve" onclick="queueRebalanceProposals()">승인 큐 일괄 전송</button>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+              <input id="rebTargetsInput" type="text" style="flex:1;min-width:220px;" value="XEQT.TO:50,VFV.TO:25,ZEB.TO:15,CASH.TO:10" />
+              <input id="rebExtraCash" type="number" value="0" style="width:110px;" title="추가 투입 CAD" />
+              <button class="primary" onclick="saveAndPreviewRebalance()">계산</button>
+            </div>
+            <div id="rebalanceTable"></div>
+          </div>
+        </div>
+
+        <div class="two-col">
+          <div class="card">
+            <h3 style="margin:0 0 8px;font-size:14px;">배당 캘린더 · 미국 15% 원천징수 · 5년 DRIP 복리</h3>
+            <div id="dividendSummary" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;"></div>
+            <div id="dividendTable"></div>
+          </div>
+
+          <div class="card">
+            <h3 style="margin:0 0 8px;font-size:14px;">TFSA 입출금 원장 &amp; 익년 1월 1일 복원 한도 계산기</h3>
+            <div id="tfsaRoomSummary" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;"></div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
+              <select id="txType"><option value="CONTRIBUTION">입금 (CONTRIBUTION)</option><option value="WITHDRAWAL">출금 (WITHDRAWAL)</option></select>
+              <input id="txAmount" type="number" placeholder="금액 CAD" style="width:120px;" />
+              <input id="txDate" type="date" />
+              <input id="txNote" type="text" placeholder="메모" style="flex:1;min-width:100px;" />
+              <button class="primary" onclick="addTfsaTx()">기록</button>
+            </div>
+            <div id="tfsaLedgerList" class="news-list"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- 6. Portfolio, Broker Connection, Backup & PIN Security -->
+    <div id="tab-portfolio" class="tab-panel">
+      <section>
+        <div class="section-head">
+          <h2>6. 내 Wealthsimple TFSA 포트폴리오 · 실계좌 연동 · 백업/PIN 보안</h2>
+          <span id="equityBadge" class="badge green">총 자산: -</span>
+        </div>
+        <div class="two-col">
+          <div>
+            <div style="overflow-x:auto;">
+              <table>
+                <thead><tr><th>티커</th><th>수량</th><th>평균단가</th><th>현재가</th><th>평가액(CAD)</th><th>손익</th><th>비중</th></tr></thead>
+                <tbody id="holdingsBody"></tbody>
+              </table>
+            </div>
+            <h3 style="margin:14px 0 8px;font-size:14px;color:var(--muted);">통화 · 섹터 비중</h3>
+            <div id="breakdownBar" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;"></div>
+            <h3 style="margin:12px 0 8px;font-size:14px;color:var(--muted);">최근 감사 로그</h3>
+            <div id="auditList" class="news-list"></div>
+          </div>
+
+          <div class="card">
+            <h3 style="margin:0 0 10px;font-size:14px;">TFSA 가드레일 &amp; 계좌 설정</h3>
+            <div class="form-grid">
+              <div class="form-field"><label>잔여 TFSA 한도 (CAD)</label><input id="setTfsaRoom" type="number" step="100" /></div>
+              <div class="form-field"><label>1회 최대 주문 (CAD)</label><input id="setMaxOrder" type="number" step="100" /></div>
+              <div class="form-field"><label>단일 종목 비중 상한 (%)</label><input id="setMaxWeight" type="number" step="1" /></div>
+              <div class="form-field"><label>투자 성향</label><select id="setRiskProfile"><option value="CONSERVATIVE">안정형</option><option value="BALANCED">균형형</option><option value="AGGRESSIVE">성장형</option></select></div>
+              <div class="form-field"><label>Wealthsimple USD 계좌</label><select id="setUsdAccount"><option value="false">미보유 (1.5% FX)</option><option value="true">보유 (USD 직접)</option></select></div>
+              <div class="form-field"><label>Dry-Run 모드</label><select id="setDryRun"><option value="true">DRY-RUN 활성</option><option value="false">LIVE 모드</option></select></div>
+            </div>
+            <button class="primary" onclick="saveSettings()">설정 저장 및 추천 재계산</button>
+
+            <hr style="border:0;border-top:1px solid var(--border);margin:16px 0;" />
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
+              <h3 style="margin:0;font-size:14px;">Wealthsimple TFSA 실계좌 연동 (SnapTrade)</h3>
+              <span id="wsStatusBadge" class="badge amber">DISCONNECTED</span>
+            </div>
+            <div class="form-grid">
+              <div class="form-field"><label>SnapTrade Client ID</label><input id="wsClientId" type="text" placeholder="Client ID" /></div>
+              <div class="form-field"><label>SnapTrade Consumer Key</label><input id="wsConsumerKey" type="password" placeholder="Consumer Key" /></div>
+              <div class="form-field"><label>SnapTrade User ID</label><input id="wsUserId" type="text" value="maple-tfsa-user" /></div>
+              <div class="form-field"><label>실거래 허용</label><select id="wsLiveEnabled"><option value="false">조회 전용</option><option value="true">승인 후 실주문</option></select></div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+              <button onclick="saveWsKeys()">1. 키 저장</button>
+              <button onclick="registerSnapTradeUser()">2. 유저 등록</button>
+              <button class="primary" onclick="openWsPortal()">3. 로그인 포털</button>
+              <button onclick="fetchWsAccounts()">4. 계좌 조회</button>
+            </div>
+            <div id="wsPortalLinkBox" style="font-size:12px;color:#7dd3fc;margin-bottom:8px;word-break:break-all;"></div>
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:14px;">
+              <select id="wsAccountSelect" style="flex:1;min-width:200px;"><option value="">연결된 계좌를 불러오세요</option></select>
+              <button class="approve" onclick="selectWsAccount()">계좌 선택 저장</button>
+            </div>
+
+            <hr style="border:0;border-top:1px solid var(--border);margin:16px 0;" />
+            <h3 style="margin:0 0 8px;font-size:14px;">데이터 백업/복원 &amp; 대시보드 PIN 잠금</h3>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+              <button class="primary" onclick="window.location.href='/api/ops/backup'">ZIP 백업 다운로드</button>
+              <input id="restoreZipInput" type="file" accept=".zip" style="max-width:210px;" />
+              <button onclick="uploadRestoreZip()">ZIP 복원</button>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <input id="newPinInput" type="password" placeholder="새 PIN (4자리+, 빈칸=해제)" style="width:210px;" />
+              <button class="approve" onclick="configurePin()">PIN 잠금 설정/해제</button>
+              <span id="pinStatusBadge" class="badge blue">PIN 미설정</span>
+            </div>
+          </div>
+        </div>
+      </section>
     </div>
   </main>
+
+  <div id="pinModal" class="modal-backdrop">
+    <div class="modal-card">
+      <h3 style="margin:0;">MapleFolio 대시보드 잠금 해제</h3>
+      <p style="margin:0;font-size:13px;color:var(--muted);">설정한 PIN 번호를 입력하세요.</p>
+      <input id="unlockPinInput" type="password" placeholder="PIN 입력" />
+      <button class="primary" onclick="unlockPin()">잠금 해제</button>
+    </div>
+  </div>
 
   <div id="toast" class="toast"></div>
 
@@ -742,14 +541,12 @@
     }
 
     async function api(url, options = {}) {
-      const res = await fetch(url, {
-        headers: { 'Content-Type': 'application/json' },
-        ...options,
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.detail || '요청 처리 실패');
+      const res = await fetch(url, { headers: { 'Content-Type': 'application/json' }, ...options });
+      if (res.status === 401) {
+        document.getElementById('pinModal').style.display = 'grid';
       }
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || '요청 처리 실패');
       return data;
     }
 
@@ -760,7 +557,7 @@
     }
 
     async function loadMarket() {
-      const m = await api('/api/market/overview');
+      const [m, cal] = await Promise.all([api('/api/market/overview'), api('/api/market/calendar')]);
       const srcEl = document.getElementById('dataSourceBadge');
       const isLive = String(m.data_source || '').includes('LIVE');
       srcEl.textContent = isLive ? `실시간 (${m.data_source})` : `기준 데이터 (${m.data_source || 'BASELINE'})`;
@@ -780,11 +577,10 @@
       document.getElementById('newsList').innerHTML = m.news.map(n => `
         <div class="card">
           <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;margin-bottom:6px;">
-            <strong style="font-size:13.5px;">${n.title}</strong>
-            ${sentimentBadge(n.sentiment)}
+            <strong style="font-size:13.5px;">${n.title}</strong>${sentimentBadge(n.sentiment)}
           </div>
           <div style="font-size:12.5px;color:var(--muted);margin-bottom:6px;">${n.summary}</div>
-          <div style="font-size:11.5px;color:#7dd3fc;">연관 종목: ${n.related_symbols.join(', ') || '-'} · ${n.source}</div>
+          <div style="font-size:11.5px;color:#7dd3fc;">연관: ${n.related_symbols.join(', ') || '-'} · ${n.source}</div>
         </div>
       `).join('');
 
@@ -794,9 +590,66 @@
             <strong>${s.sector}</strong>
             <span class="${s.change_pct >= 0 ? 'up' : 'down'}" style="font-weight:700;">${s.change_pct >= 0 ? '+' : ''}${s.change_pct}%</span>
           </div>
-          <div style="font-size:12.5px;color:var(--muted);margin-top:4px;">${s.driver}</div>
+          <div style="font-size:12px;color:var(--muted);margin-top:4px;">${s.driver}</div>
         </div>
       `).join('');
+
+      document.getElementById('calendarList').innerHTML = (cal.events || []).map(e => `
+        <div class="card" style="padding:9px 12px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+            <strong style="font-size:13px;">${e.date} · ${e.title}</strong>
+            <span class="badge ${e.impact === 'HIGH' ? 'red' : 'amber'}">${e.category}</span>
+          </div>
+          <div style="font-size:12px;color:var(--muted);margin-top:3px;">${e.note} (${e.related_symbols.join(', ')})</div>
+        </div>
+      `).join('');
+    }
+
+    async function searchTickers() {
+      const q = document.getElementById('tickerSearchInput').value.trim();
+      if (!q) return;
+      const res = await api(`/api/market/search?q=${encodeURIComponent(q)}`);
+      const box = document.getElementById('tickerSearchResults');
+      if (!res.items.length) {
+        box.innerHTML = '<span class="badge amber">검색 결과 없음 — 직접 티커를 입력해 추가할 수 있습니다.</span>';
+        return;
+      }
+      box.innerHTML = res.items.map(it => `
+        <div class="card" style="padding:8px 10px;display:flex;gap:8px;align-items:center;">
+          <div><strong>${it.symbol}</strong> <small style="color:var(--muted)">${it.name} (${it.currency})</small></div>
+          <button class="approve" style="padding:4px 8px;font-size:12px;" onclick='addCustomTicker(${JSON.stringify(it)})'>유니버스 추가</button>
+        </div>
+      `).join('');
+    }
+
+    async function addCustomTicker(item) {
+      await api('/api/market/universe', { method: 'POST', body: JSON.stringify(item) });
+      showToast(`${item.symbol} 종목이 TFSA 추천 유니버스에 추가되었습니다.`);
+      await loadRecommendations();
+    }
+
+    async function loadWatchlist() {
+      const wl = await api('/api/watchlist');
+      const bar = document.getElementById('watchlistBar');
+      bar.innerHTML = wl.items.length
+        ? '<strong>관심종목 목표가 알림:</strong> ' + wl.items.map(w =>
+            `<span class="badge blue">${w.symbol}${w.target_price ? ' ≤ $' + w.target_price : ''} <a href="#" onclick="removeWatch('${w.symbol}');return false;" style="color:#fca5a5;margin-left:4px;">×</a></span>`
+          ).join(' ')
+        : '<span style="color:var(--muted);">관심종목이 없습니다. 카드에서 ★ 관심추가를 눌러 목표가 알림을 설정하세요.</span>';
+    }
+
+    async function addWatchPrompt(symbol, curPrice) {
+      const val = prompt(`${symbol} 목표 매수 알림가(현재 $${curPrice})를 입력하세요 (빈칸 시 단순 추적):`, String(curPrice));
+      if (val === null) return;
+      const tp = val.trim() ? Number(val.trim()) : null;
+      await api(`/api/watchlist/${symbol}`, { method: 'POST', body: JSON.stringify({ target_price: tp }) });
+      showToast(`${symbol} 관심종목 등록 완료`);
+      await loadWatchlist();
+    }
+
+    async function removeWatch(symbol) {
+      await api(`/api/watchlist/${symbol}`, { method: 'DELETE' });
+      await loadWatchlist();
     }
 
     async function loadRecommendations() {
@@ -806,7 +659,6 @@
         const qtyEl = document.getElementById(`qty-${sym}`);
         savedInputs[sym] = { side: el.value, qty: qtyEl ? qtyEl.value : '5' };
       });
-
       const type = document.getElementById('filterType').value;
       const cur = document.getElementById('filterCurrency').value;
       const minScore = document.getElementById('filterMinScore').value || 0;
@@ -828,9 +680,10 @@
           <div class="score-bar-bg"><div class="score-bar-fill" style="width:${r.score}%"></div></div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             <span class="badge ${r.action.includes('BUY') ? 'green' : r.action === 'AVOID' ? 'red' : 'amber'}">${r.action}</span>
-            ${r.tfsa_eligible && r.wealthsimple_tradable ? '<span class="badge green">TFSA · WS 거래가능</span>' : '<span class="badge red">WS 미지원</span>'}
+            ${r.tfsa_eligible && r.wealthsimple_tradable ? '<span class="badge green">TFSA · WS</span>' : '<span class="badge red">WS 미지원</span>'}
             ${r.estimated_fx_fee_pct > 0 ? `<span class="badge amber">FX ${r.estimated_fx_fee_pct}%</span>` : '<span class="badge green">FX 0%</span>'}
-            ${r.us_withholding_tax_applies ? '<span class="badge amber">미국배당 15% 원천징수</span>' : ''}
+            ${r.us_withholding_tax_applies ? '<span class="badge amber">미국배당 15%</span>' : ''}
+            ${r.cad_alternative ? `<span class="badge blue" title="${r.cad_alternative_note}">CAD 대안: ${r.cad_alternative}</span>` : ''}
           </div>
           <div style="font-size:12.5px;color:#cbd5e1;">${r.rationale}</div>
           <div class="catalysts">
@@ -838,43 +691,36 @@
             <div><strong style="color:#f87171;">악재</strong><ul>${r.bearish_factors.map(f => `<li>${f}</li>`).join('')}</ul></div>
           </div>
           <div class="order-inline">
-            <select id="side-${r.symbol}" style="width:76px;">
+            <select id="side-${r.symbol}" style="width:72px;">
               <option value="BUY" ${(savedInputs[r.symbol]?.side || 'BUY') === 'BUY' ? 'selected' : ''}>매수</option>
               <option value="SELL" ${savedInputs[r.symbol]?.side === 'SELL' ? 'selected' : ''}>매도</option>
             </select>
-            <input id="qty-${r.symbol}" type="number" min="1" step="1" value="${savedInputs[r.symbol]?.qty || '5'}" style="width:76px;" />
-            <button class="primary" onclick="createProposal('${r.symbol}')">주문 제안 생성</button>
+            <input id="qty-${r.symbol}" type="number" min="1" step="1" value="${savedInputs[r.symbol]?.qty || '5'}" style="width:68px;" />
+            <button class="primary" onclick="createProposal('${r.symbol}')">주문 제안</button>
+            <button onclick="addWatchPrompt('${r.symbol}', ${r.current_price})">★ 알림</button>
           </div>
         </div>
       `).join('');
+      await loadWatchlist();
     }
 
     async function createProposal(symbol) {
       const side = document.getElementById(`side-${symbol}`).value;
       const quantity = Number(document.getElementById(`qty-${symbol}`).value);
       try {
-        const prop = await api('/api/orders/proposals', {
-          method: 'POST',
-          body: JSON.stringify({ symbol, side, quantity }),
-        });
+        const prop = await api('/api/orders/proposals', { method: 'POST', body: JSON.stringify({ symbol, side, quantity }) });
         showToast(`${prop.symbol} ${prop.side} ${prop.quantity}주 승인 대기 큐에 등록되었습니다.`);
-        await loadProposals();
-        await loadAudit();
-      } catch (e) {
-        showToast(e.message);
-      }
+        await Promise.all([loadProposals(), loadAudit()]);
+      } catch (e) { showToast(e.message); }
     }
 
     async function loadProposals() {
       const data = await api('/api/orders/proposals');
       const pendingCount = (data.items || []).filter(p => p.status === 'PENDING_APPROVAL').length;
       const ordBadge = document.getElementById('tabOrdersCount');
-      if (ordBadge) {
-        ordBadge.textContent = String(pendingCount);
-        ordBadge.className = `badge ${pendingCount > 0 ? 'amber' : 'blue'}`;
-      }
+      if (ordBadge) { ordBadge.textContent = String(pendingCount); ordBadge.className = `badge ${pendingCount > 0 ? 'amber' : 'blue'}`; }
       if (!data.items.length) {
-        document.getElementById('proposalList').innerHTML = '<div class="card" style="color:var(--muted);">아직 생성된 주문 제안이 없습니다. 위 추천 종목에서 매수/매도 제안을 생성하세요.</div>';
+        document.getElementById('proposalList').innerHTML = '<div class="card" style="color:var(--muted);">아직 생성된 주문 제안이 없습니다.</div>';
         return;
       }
       document.getElementById('proposalList').innerHTML = data.items.map(p => {
@@ -885,200 +731,71 @@
             <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;align-items:center;">
               <div>
                 <strong>${p.symbol}</strong> (${p.side} ${p.quantity}주 @ $${p.estimated_price.toFixed(2)} ${p.currency})
-                · 예상총액 <strong>$${p.estimated_total_cad.toLocaleString()} CAD</strong>
+                · 예상 <strong>$${p.estimated_total_cad.toLocaleString()} CAD</strong>
                 <span class="badge ${gBadge}">가드레일: ${p.guardrail.status}</span>
                 <span class="badge ${sBadge}">상태: ${p.status}</span>
               </div>
               <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                ${p.status === 'PENDING_APPROVAL' ? `
-                  <button class="approve" ${p.guardrail.status === 'BLOCK' ? 'disabled' : ''} onclick="decideProposal('${p.proposal_id}', 'APPROVE')">최종 승인</button>
-                  <button class="danger" onclick="decideProposal('${p.proposal_id}', 'REJECT')">반려</button>
-                ` : ''}
-                ${p.status === 'APPROVED' ? `
-                  <button class="execute" onclick="executeProposal('${p.proposal_id}')">주문 실행</button>
-                ` : ''}
+                ${p.status === 'PENDING_APPROVAL' ? `<button class="approve" ${p.guardrail.status === 'BLOCK' ? 'disabled' : ''} onclick="decideProposal('${p.proposal_id}', 'APPROVE')">최종 승인</button><button class="danger" onclick="decideProposal('${p.proposal_id}', 'REJECT')">반려</button>` : ''}
+                ${p.status === 'APPROVED' ? `<button class="execute" onclick="executeProposal('${p.proposal_id}')">주문 실행</button>` : ''}
               </div>
             </div>
-            ${p.guardrail.issues.length ? `<ul style="margin:8px 0 4px;padding-left:18px;font-size:12.5px;color:#fcd34d;">${p.guardrail.issues.map(i => `<li>[${i.severity}] ${i.message}</li>`).join('')}</ul>` : ''}
-            <div style="font-size:11.5px;color:var(--muted);margin-top:6px;">
-              지문(SHA-256): <code>${p.fingerprint.slice(0, 16)}...</code>
-              ${p.execution_message ? ` · ${p.execution_message}` : ''}
-            </div>
+            ${p.guardrail.issues.length ? `<ul style="margin:6px 0 4px;padding-left:18px;font-size:12px;color:#fcd34d;">${p.guardrail.issues.map(i => `<li>[${i.severity}] ${i.message}</li>`).join('')}</ul>` : ''}
+            <div style="font-size:11.5px;color:var(--muted);">SHA-256: <code>${p.fingerprint.slice(0, 16)}...</code>${p.execution_message ? ` · ${p.execution_message}` : ''}</div>
           </div>
         `;
       }).join('');
     }
 
     async function decideProposal(id, decision) {
-      try {
-        await api(`/api/orders/proposals/${id}/decision`, {
-          method: 'POST',
-          body: JSON.stringify({ decision, note: '웹 대시보드 사용자 결정' }),
-        });
-        showToast(`주문 제안이 ${decision} 처리되었습니다.`);
-        await loadProposals();
-        await loadAudit();
-      } catch (e) {
-        showToast(e.message);
-      }
+      await api(`/api/orders/proposals/${id}/decision`, { method: 'POST', body: JSON.stringify({ decision, note: '웹 대시보드' }) });
+      showToast(`주문 제안이 ${decision} 처리되었습니다.`);
+      await Promise.all([loadProposals(), loadAudit()]);
     }
 
     async function executeProposal(id) {
-      if (!confirm('승인된 주문을 실행하시겠습니까? (현재 DRY-RUN 설정에 따라 시뮬레이션 또는 실거래로 처리됩니다)')) return;
-      try {
-        const res = await api(`/api/orders/proposals/${id}/execute`, { method: 'POST' });
-        showToast(res.execution_message || '주문이 실행되었습니다.');
-        await Promise.all([loadProposals(), loadPortfolio(), loadAudit()]);
-      } catch (e) {
-        showToast(e.message);
-      }
+      if (!confirm('승인된 주문을 실행하시겠습니까?')) return;
+      const res = await api(`/api/orders/proposals/${id}/execute`, { method: 'POST' });
+      showToast(res.execution_message || '주문이 실행되었습니다.');
+      await Promise.all([loadProposals(), loadPortfolio(), loadAudit()]);
     }
 
-    async function loadPortfolio() {
-      const p = await api('/api/portfolio');
-      document.getElementById('equityBadge').textContent = `총 평가자산: $${p.total_equity_cad.toLocaleString()} CAD (현금 $${p.cash_cad.toLocaleString()} CAD / $${p.cash_usd.toLocaleString()} USD) · ${p.connection_mode}`;
-      if (p.sync_error) showToast(p.sync_error);
-      document.getElementById('tfsaRoomBadge').textContent = `TFSA 잔여 한도: $${p.tfsa_available_room_cad.toLocaleString()} CAD`;
-      document.getElementById('holdingsBody').innerHTML = p.positions.map(pos => `
-        <tr>
-          <td><strong>${pos.symbol}</strong><br><small style="color:var(--muted)">${pos.asset_type}</small></td>
-          <td>${pos.quantity}</td>
-          <td>$${pos.avg_cost.toFixed(2)} ${pos.currency}</td>
-          <td>$${pos.market_price.toFixed(2)}</td>
-          <td>$${pos.market_value_cad.toLocaleString()}</td>
-          <td class="${pos.unrealized_pnl_cad >= 0 ? 'up' : 'down'}">${pos.unrealized_pnl_cad >= 0 ? '+' : ''}$${pos.unrealized_pnl_cad.toLocaleString()} (${pos.unrealized_pnl_pct}%)</td>
-          <td>${pos.weight_pct}%</td>
-        </tr>
-      `).join('');
+    async function loadNotifications() {
+      const s = await api('/api/notifications/settings');
+      document.getElementById('notiTgChat').value = s.telegram_chat_id || '';
+      const active = [];
+      if (s.telegram_bot_token_set) active.push('Telegram');
+      if (s.discord_webhook_set) active.push('Discord');
+      if (s.slack_webhook_set) active.push('Slack');
+      document.getElementById('notiStatusText').textContent = active.length ? `연결됨: ${active.join(', ')}` : '미설정';
     }
 
-    async function loadSettings() {
-      const s = await api('/api/settings');
-      document.getElementById('setTfsaRoom').value = s.tfsa_available_room_cad;
-      document.getElementById('setMaxOrder').value = s.max_single_order_cad;
-      document.getElementById('setMaxWeight').value = s.max_single_position_pct;
-      document.getElementById('setRiskProfile').value = s.risk_profile;
-      document.getElementById('setUsdAccount').value = String(s.ws_has_usd_account);
-      document.getElementById('setDryRun').value = String(s.dry_run);
-      const modeBadge = document.getElementById('modeBadge');
-      if (s.dry_run || !s.live_trading_enabled) {
-        modeBadge.textContent = 'DRY-RUN 시뮬레이션';
-        modeBadge.className = 'badge amber';
-      } else {
-        modeBadge.textContent = 'LIVE TRADING 활성';
-        modeBadge.className = 'badge red';
-      }
+    async function saveNotifications() {
+      await api('/api/notifications/settings', {
+        method: 'PUT',
+        body: JSON.stringify({
+          telegram_bot_token: document.getElementById('notiTgToken').value,
+          telegram_chat_id: document.getElementById('notiTgChat').value,
+          discord_webhook_url: document.getElementById('notiDiscord').value,
+          slack_webhook_url: document.getElementById('notiSlack').value,
+        }),
+      });
+      showToast('알림 채널 설정을 암호화하여 저장했습니다.');
+      await loadNotifications();
     }
 
-    async function saveSettings() {
-      const current = await api('/api/settings');
-      const payload = {
-        ...current,
-        tfsa_available_room_cad: Number(document.getElementById('setTfsaRoom').value),
-        max_single_order_cad: Number(document.getElementById('setMaxOrder').value),
-        max_single_position_pct: Number(document.getElementById('setMaxWeight').value),
-        risk_profile: document.getElementById('setRiskProfile').value,
-        ws_has_usd_account: document.getElementById('setUsdAccount').value === 'true',
-        dry_run: document.getElementById('setDryRun').value === 'true',
-      };
-      await api('/api/settings', { method: 'PUT', body: JSON.stringify(payload) });
-      showToast('설정이 저장되었고 추천 점수를 재계산했습니다.');
-      await Promise.all([loadSettings(), loadRecommendations(), loadPortfolio()]);
+    async function testNotification() {
+      const res = await api('/api/notifications/test', { method: 'POST' });
+      showToast(res.delivered_channels.length ? `발송 완료: ${res.delivered_channels.join(', ')}` : '설정된 웹훅이 없어 로컬 테스트만 확인되었습니다.');
     }
 
-    async function loadAudit() {
-      const data = await api('/api/audit?limit=8');
-      document.getElementById('auditList').innerHTML = data.logs.map(l => `
-        <div class="card" style="padding:8px 10px;font-size:12px;">
-          <span class="badge blue">${l.event_type}</span> ${l.summary}
-        </div>
-      `).join('');
+    async function sendDailyBriefing() {
+      const res = await api('/api/notifications/briefing', { method: 'POST' });
+      document.getElementById('dailyBriefingBox').textContent = res.briefing;
+      showToast('데일리 AI 브리핑을 생성했습니다.');
     }
 
-    async function loadConnections() {
-      const data = await api('/api/connections');
-      const ws = data.wealthsimple || {};
-      const stored = ws.stored_connection;
-      const badge = document.getElementById('wsStatusBadge');
-      const status = stored ? stored.status : (ws.env_credentials_present ? 'ENV_READY' : 'DISCONNECTED');
-      badge.textContent = status;
-      badge.className = `badge ${status === 'CONNECTED' ? 'green' : status.includes('SAVED') || status.includes('REGISTERED') ? 'blue' : 'amber'}`;
-      if (stored && stored.metadata && stored.metadata.user_id) {
-        document.getElementById('wsUserId').value = stored.metadata.user_id;
-      }
-      if (stored) {
-        document.getElementById('wsLiveEnabled').value = String(Boolean(stored.live_enabled));
-      }
-    }
-
-    async function saveWsKeys() {
-      try {
-        await api('/api/connections/wealthsimple', {
-          method: 'POST',
-          body: JSON.stringify({
-            snaptrade_client_id: document.getElementById('wsClientId').value,
-            snaptrade_consumer_key: document.getElementById('wsConsumerKey').value,
-            snaptrade_user_id: document.getElementById('wsUserId').value,
-            live_enabled: document.getElementById('wsLiveEnabled').value === 'true',
-          }),
-        });
-        showToast('SnapTrade 키를 암호화하여 저장했습니다.');
-        await loadConnections();
-      } catch (e) { showToast(e.message); }
-    }
-
-    async function registerSnapTradeUser() {
-      try {
-        await api('/api/connections/wealthsimple/register', {
-          method: 'POST',
-          body: JSON.stringify({ user_id: document.getElementById('wsUserId').value }),
-        });
-        showToast('SnapTrade 유저 등록 및 user_secret 저장 완료!');
-        await loadConnections();
-      } catch (e) { showToast(e.message); }
-    }
-
-    async function openWsPortal() {
-      try {
-        const tradeEnabled = document.getElementById('wsLiveEnabled').value === 'true';
-        const res = await api('/api/connections/wealthsimple/portal', {
-          method: 'POST',
-          body: JSON.stringify({ trade_enabled: tradeEnabled }),
-        });
-        document.getElementById('wsPortalLinkBox').innerHTML =
-          `연결 포털 URL: <a href="${res.redirect_uri}" target="_blank" rel="noopener noreferrer" style="color:#38bdf8;">Wealthsimple 로그인 열기 ↗</a>`;
-        window.open(res.redirect_uri, '_blank', 'noopener');
-      } catch (e) { showToast(e.message); }
-    }
-
-    async function fetchWsAccounts() {
-      try {
-        const res = await api('/api/connections/wealthsimple/accounts');
-        const sel = document.getElementById('wsAccountSelect');
-        if (!res.accounts.length) {
-          sel.innerHTML = '<option value="">연결된 계좌가 없습니다</option>';
-          return;
-        }
-        sel.innerHTML = res.accounts.map(a =>
-          `<option value="${a.account_id}">${a.is_tfsa ? '[TFSA] ' : ''}${a.name} (${a.number || a.account_id.slice(0,8)})</option>`
-        ).join('');
-        showToast(`${res.accounts.length}개의 계좌를 불러왔습니다.`);
-      } catch (e) { showToast(e.message); }
-    }
-
-    async function selectWsAccount() {
-      const accountId = document.getElementById('wsAccountSelect').value;
-      if (!accountId) return showToast('먼저 계좌를 선택하세요.');
-      try {
-        await api('/api/connections/wealthsimple/select-account', {
-          method: 'POST',
-          body: JSON.stringify({ account_id: accountId }),
-        });
-        showToast('선택한 TFSA 계좌가 연동되었습니다.');
-        await Promise.all([loadConnections(), loadPortfolio()]);
-      } catch (e) { showToast(e.message); }
-    }
-
+    // --- Fund Manager Mode ---
     let AI_PROVIDER_CATALOG = [];
     let FM_STATE = null;
 
@@ -1091,8 +808,7 @@
         if (p === 'deterministic') return '<option value="deterministic">내장 룰 엔진 (API 키 불필요)</option>';
         const info = AI_PROVIDER_CATALOG.find(x => x.provider === p);
         const count = info ? info.models.length : 0;
-        const suffix = info && info.status === 'synced' ? `(${count}개 모델)` : `(${info ? info.status : '미확인'})`;
-        return `<option value="${p}">${p.toUpperCase()} ${suffix}</option>`;
+        return `<option value="${p}">${p.toUpperCase()} (${info && info.status === 'synced' ? count + '개 모델' : (info ? info.status : '미확인')})</option>`;
       }).join('');
       sel.value = providers.includes(cur) ? cur : 'deterministic';
     }
@@ -1101,16 +817,10 @@
       const prov = document.getElementById(providerSelectId).value;
       const modelSel = document.getElementById(modelSelectId);
       const current = preferredModel || modelSel.value || '';
-      if (prov === 'deterministic') {
-        modelSel.innerHTML = '<option value="">내장 결정론적 알고리즘</option>';
-        return;
-      }
+      if (prov === 'deterministic') { modelSel.innerHTML = '<option value="">내장 결정론적 알고리즘</option>'; return; }
       const entry = AI_PROVIDER_CATALOG.find(p => p.provider === prov);
       const models = entry ? entry.models : [];
-      if (!models.length) {
-        modelSel.innerHTML = `<option value="">동기화된 모델 없음 (${entry ? entry.status : 'not_configured'})</option>`;
-        return;
-      }
+      if (!models.length) { modelSel.innerHTML = `<option value="">모델 없음 (${entry ? entry.status : 'not_configured'})</option>`; return; }
       modelSel.innerHTML = models.map(m => `<option value="${m}">${m}</option>`).join('');
       if (current && models.includes(current)) modelSel.value = current;
     }
@@ -1122,36 +832,49 @@
         const cls = p.status === 'synced' ? 'green' : p.status === 'not_configured' ? 'blue' : 'amber';
         return `<span class="badge ${cls}">${p.provider.toUpperCase()}: ${p.status} (${p.models.length})</span>`;
       }).join('');
-
-      const chiefProv = FM_STATE?.chief?.ai_provider || document.getElementById('chiefProvider').value || 'deterministic';
-      const chiefMod = FM_STATE?.chief?.ai_model || document.getElementById('chiefModel').value || '';
-      populateProviderSelect('chiefProvider', chiefProv);
-      populateModelOptions('chiefProvider', 'chiefModel', chiefMod);
-
-      const agtProv = document.getElementById('agtProvider').value || 'deterministic';
-      const agtMod = document.getElementById('agtModel').value || '';
-      populateProviderSelect('agtProvider', agtProv);
-      populateModelOptions('agtProvider', 'agtModel', agtMod);
-
-      const anProv = FM_STATE?.desk?.research_analyst?.ai_provider || document.getElementById('deskAnalystProvider').value || 'deterministic';
-      const anMod = FM_STATE?.desk?.research_analyst?.ai_model || document.getElementById('deskAnalystModel').value || '';
-      populateProviderSelect('deskAnalystProvider', anProv);
-      populateModelOptions('deskAnalystProvider', 'deskAnalystModel', anMod);
-      if (force) showToast('실시간 AI 모델 목록 동기화를 완료했습니다.');
+      populateProviderSelect('chiefProvider', FM_STATE?.chief?.ai_provider || 'deterministic');
+      populateModelOptions('chiefProvider', 'chiefModel', FM_STATE?.chief?.ai_model || '');
+      populateProviderSelect('agtProvider', document.getElementById('agtProvider').value || 'deterministic');
+      populateModelOptions('agtProvider', 'agtModel', document.getElementById('agtModel').value || '');
+      populateProviderSelect('deskAnalystProvider', FM_STATE?.desk?.research_analyst?.ai_provider || 'deterministic');
+      populateModelOptions('deskAnalystProvider', 'deskAnalystModel', FM_STATE?.desk?.research_analyst?.ai_model || '');
+      if (force) showToast('실시간 AI 모델 동기화를 완료했습니다.');
     }
 
     async function loadFundManagers() {
       const state = await api('/api/fund-managers');
       FM_STATE = state;
       const chief = state.chief;
-
       const badge = document.getElementById('fmModeBadge');
       badge.textContent = chief.fund_manager_mode_enabled ? '자동 운용 사이클 활성' : '수동 사이클 모드';
       badge.className = `badge ${chief.fund_manager_mode_enabled ? 'green' : 'amber'}`;
+      document.getElementById('tabFmCount').textContent = String((state.agents || []).filter(a => a.status === 'ACTIVE').length);
 
-      const activeAgentsCount = (state.agents || []).filter(a => a.status === 'ACTIVE').length;
-      const fmCountEl = document.getElementById('tabFmCount');
-      if (fmCountEl) fmCountEl.textContent = String(activeAgentsCount);
+      const desk = state.desk || {};
+      const fm = state.firm_metrics || {};
+      const xray = state.overlap_xray || {};
+      document.getElementById('firmMetricsBar').innerHTML = `
+        <span class="badge blue">팀 합산 운용자산: $${Number(fm.total_equity_cad || 0).toLocaleString()} CAD</span>
+        <span class="badge ${(fm.firm_return_pct || 0) >= 0 ? 'green' : 'red'}">팀 수익률: ${(fm.firm_return_pct || 0) >= 0 ? '+' : ''}${fm.firm_return_pct || 0}%</span>
+        <span class="badge amber">최대 집중 종목: ${fm.top_symbol || '-'} (${fm.top_symbol_pct || 0}% / ${desk.firm_max_single_symbol_pct || 35}%)</span>
+        <span class="badge blue">팀 금일 거래: ${fm.firm_trades_today || 0}/${desk.max_firm_trades_per_day || 12}회</span>
+      `;
+      const factorEntries = Object.entries(xray.factor_exposure_pct || {});
+      document.getElementById('overlapXrayBar').innerHTML = factorEntries.length
+        ? '<strong>ETF/팩터 중복 X-Ray:</strong> ' + factorEntries.map(([k, v]) => `<span class="badge ${v > (desk.firm_max_factor_pct || 55) * 0.8 ? 'red' : 'blue'}">${k}: ${v}%</span>`).join(' ')
+        : '<span style="color:var(--muted);font-size:12px;">X-Ray: 보유 포지션 생성 시 숨은 팩터 노출도가 표시됩니다.</span>';
+
+      if (desk.firm_max_single_symbol_pct) {
+        document.getElementById('deskMaxSymbolPct').value = desk.firm_max_single_symbol_pct;
+        document.getElementById('deskMaxFactorPct').value = desk.firm_max_factor_pct || 55;
+        document.getElementById('deskMaxVolPct').value = desk.firm_max_volatility_pct;
+        document.getElementById('deskMaxFirmTrades').value = desk.max_firm_trades_per_day;
+        document.getElementById('deskLimitAbove').value = desk.prefer_limit_above_cad;
+        document.getElementById('deskRiskVeto').value = String(Boolean(desk.risk_manager?.veto_power));
+        document.getElementById('deskCompVeto').value = String(Boolean(desk.compliance_officer?.veto_power));
+        populateProviderSelect('deskAnalystProvider', desk.research_analyst?.ai_provider || 'deterministic');
+        populateModelOptions('deskAnalystProvider', 'deskAnalystModel', desk.research_analyst?.ai_model || '');
+      }
 
       populateProviderSelect('chiefProvider', chief.ai_provider);
       populateModelOptions('chiefProvider', 'chiefModel', chief.ai_model);
@@ -1163,70 +886,40 @@
       document.getElementById('chiefAutoRun').value = String(chief.fund_manager_mode_enabled);
       document.getElementById('chiefInstructions').value = chief.custom_instructions || '';
 
-      const desk = state.desk || {};
-      const fm = state.firm_metrics || {};
-      document.getElementById('firmMetricsBar').innerHTML = `
-        <span class="badge blue">팀 합산 운용자산: $${Number(fm.total_equity_cad || 0).toLocaleString()} CAD</span>
-        <span class="badge ${(fm.firm_return_pct || 0) >= 0 ? 'green' : 'red'}">팀 합산 수익률: ${(fm.firm_return_pct || 0) >= 0 ? '+' : ''}${fm.firm_return_pct || 0}%</span>
-        <span class="badge amber">최대 집중 종목: ${fm.top_symbol || '-'} (${fm.top_symbol_pct || 0}% / 상한 ${desk.firm_max_single_symbol_pct || 35}%)</span>
-        <span class="badge blue">팀 금일 거래: ${fm.firm_trades_today || 0} / ${desk.max_firm_trades_per_day || 12}회</span>
-      `;
-      if (desk.firm_max_single_symbol_pct) {
-        document.getElementById('deskMaxSymbolPct').value = desk.firm_max_single_symbol_pct;
-        document.getElementById('deskMaxVolPct').value = desk.firm_max_volatility_pct;
-        document.getElementById('deskMaxFirmTrades').value = desk.max_firm_trades_per_day;
-        document.getElementById('deskLimitAbove').value = desk.prefer_limit_above_cad;
-        document.getElementById('deskRiskVeto').value = String(Boolean(desk.risk_manager?.veto_power));
-        document.getElementById('deskCompVeto').value = String(Boolean(desk.compliance_officer?.veto_power));
-        populateProviderSelect('deskAnalystProvider', desk.research_analyst?.ai_provider || 'deterministic');
-        populateModelOptions('deskAnalystProvider', 'deskAnalystModel', desk.research_analyst?.ai_model || '');
-      }
-
       const pSel = document.getElementById('agtPersonality');
       const prevPers = pSel.value;
-      pSel.innerHTML = (state.personalities || []).map(p =>
-        `<option value="${p.code}">${p.label} — ${p.description}</option>`
-      ).join('');
+      pSel.innerHTML = (state.personalities || []).map(p => `<option value="${p.code}">${p.label} — ${p.description}</option>`).join('');
       if (prevPers) pSel.value = prevPers;
 
       document.getElementById('agentGrid').innerHTML = (state.agents || []).map(a => {
         const statusCls = a.status === 'ACTIVE' ? 'green' : a.status === 'SUSPENDED_BY_CHIEF' ? 'red' : 'amber';
-        const statusLabel = a.status === 'SUSPENDED_BY_CHIEF' ? '대장 중지됨' : a.status;
-        const posSummary = (a.positions || []).length
-          ? a.positions.map(p => `${p.symbol} ${p.quantity}주 ($${p.market_value.toLocaleString()})`).join(', ')
-          : '보유 종목 없음';
+        const posSummary = (a.positions || []).length ? a.positions.map(p => `${p.symbol} ${p.quantity}주 ($${p.market_value.toLocaleString()})`).join(', ') : '보유 없음';
         return `
           <div class="rec-card">
             <div class="rec-top">
-              <div>
-                <div class="rec-symbol">${a.name}</div>
-                <div class="rec-name">${a.personality} · ${a.ai_provider}${a.ai_model ? ':' + a.ai_model : ''}</div>
-              </div>
-              <span class="badge ${statusCls}">${statusLabel}</span>
+              <div><div class="rec-symbol">${a.name}</div><div class="rec-name">${a.personality} · ${a.ai_provider}${a.ai_model ? ':' + a.ai_model : ''}</div></div>
+              <span class="badge ${statusCls}">${a.status === 'SUSPENDED_BY_CHIEF' ? '대장 중지됨' : a.status}</span>
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;font-size:12px;">
               <span class="badge blue">예산: $${a.allocated_budget.toLocaleString()} ${a.budget_currency}</span>
               <span class="badge">현금: $${a.cash_balance.toLocaleString()}</span>
-              <span class="badge ${a.return_pct >= 0 ? 'green' : 'red'}">수익률: ${a.return_pct >= 0 ? '+' : ''}${a.return_pct}%</span>
-              <span class="badge ${a.drawdown_pct >= a.max_drawdown_pct * 0.7 ? 'red' : 'amber'}">낙폭: ${a.drawdown_pct}% / 한도 ${a.max_drawdown_pct}%</span>
+              <span class="badge ${a.return_pct >= 0 ? 'green' : 'red'}">수익: ${a.return_pct >= 0 ? '+' : ''}${a.return_pct}%</span>
+              <span class="badge ${a.drawdown_pct >= a.max_drawdown_pct * 0.7 ? 'red' : 'amber'}">낙폭: ${a.drawdown_pct}%/${a.max_drawdown_pct}%</span>
             </div>
-            <div style="font-size:12.5px;color:#cbd5e1;">평가총액: <strong>$${a.total_value.toLocaleString()} ${a.budget_currency}</strong> · 금일 거래 ${a.trades_today}/${a.max_daily_trades}회 · ${a.execution_policy}</div>
+            <div style="font-size:12.5px;color:#cbd5e1;">평가총액: <strong>$${a.total_value.toLocaleString()} ${a.budget_currency}</strong> · 거래 ${a.trades_today}/${a.max_daily_trades}회</div>
             <div style="font-size:12px;color:var(--muted);">보유: ${posSummary}</div>
             ${a.suspended_reason ? `<div style="font-size:12px;color:#fca5a5;">중지 사유: ${a.suspended_reason}</div>` : ''}
             <div style="display:flex;gap:6px;flex-wrap:wrap;padding-top:6px;border-top:1px solid var(--border);">
-              <button onclick="editAgent('${a.agent_id}')">설정 편집</button>
-              <button class="primary" ${a.status !== 'ACTIVE' ? 'disabled' : ''} onclick="runFundManagerCycle('${a.agent_id}')">단독 실행</button>
-              ${a.status === 'ACTIVE'
-                ? `<button class="danger" onclick="setAgentStatus('${a.agent_id}', 'PAUSED')">일시정지</button>`
-                : `<button class="approve" onclick="setAgentStatus('${a.agent_id}', 'ACTIVE')">활동 재개</button>`}
+              <button onclick="editAgent('${a.agent_id}')">편집</button>
+              <button class="primary" ${a.status !== 'ACTIVE' ? 'disabled' : ''} onclick="runFundManagerCycle('${a.agent_id}')">실행</button>
+              ${a.status === 'ACTIVE' ? `<button class="danger" onclick="setAgentStatus('${a.agent_id}', 'PAUSED')">정지</button>` : `<button class="approve" onclick="setAgentStatus('${a.agent_id}', 'ACTIVE')">재개</button>`}
               <button onclick="deleteAgent('${a.agent_id}')">삭제</button>
             </div>
           </div>
         `;
       }).join('');
 
-      const consultEl = document.getElementById('consultationList');
-      consultEl.innerHTML = (state.consultations || []).length
+      document.getElementById('consultationList').innerHTML = (state.consultations || []).length
         ? state.consultations.slice(0, 8).map(c => {
             const rBadge = c.risk_verdict === 'PASS' ? 'green' : c.risk_verdict === 'WARN' ? 'amber' : 'red';
             const cBadge = c.compliance_verdict === 'PASS' ? 'green' : c.compliance_verdict === 'WARN' ? 'amber' : 'red';
@@ -1236,75 +929,70 @@
                 <strong>${c.agent_name} → ${c.symbol} ${c.side} ${c.quantity}주 ($${c.estimated_cost.toLocaleString()})</strong>
                 <div style="display:flex;gap:4px;flex-wrap:wrap;">
                   <span class="badge ${c.chief_decision === 'APPROVED' ? 'green' : 'red'}">CIO: ${c.chief_decision}</span>
-                  <span class="badge ${rBadge}">RISK: ${c.risk_verdict || 'PASS'}</span>
-                  <span class="badge ${cBadge}">COMP: ${c.compliance_verdict || 'PASS'}</span>
+                  <span class="badge ${rBadge}">RISK: ${c.risk_verdict}</span>
+                  <span class="badge ${cBadge}">COMP: ${c.compliance_verdict}</span>
                 </div>
               </div>
-              ${c.analyst_pitch ? `<div style="font-size:12px;color:#cbd5e1;margin-bottom:3px;">${c.analyst_pitch}</div>` : ''}
-              <div style="font-size:12px;color:var(--muted);margin-bottom:3px;">PM 요청: ${c.agent_rationale}</div>
-              <div style="font-size:12px;color:#7dd3fc;margin-bottom:3px;">대장 CIO: ${c.chief_opinion}</div>
-              ${c.risk_opinion ? `<div style="font-size:12px;color:#fcd34d;margin-bottom:3px;">리스크: ${c.risk_opinion}</div>` : ''}
-              ${c.compliance_opinion ? `<div style="font-size:12px;color:#93c5fd;margin-bottom:3px;">준법감시: ${c.compliance_opinion}</div>` : ''}
+              ${c.analyst_pitch ? `<div style="font-size:12px;color:#cbd5e1;margin-bottom:2px;">${c.analyst_pitch}</div>` : ''}
+              ${c.bull_case ? `<div style="font-size:11.5px;color:#86efac;">${c.bull_case}</div>` : ''}
+              ${c.bear_case ? `<div style="font-size:11.5px;color:#fca5a5;margin-bottom:3px;">${c.bear_case}</div>` : ''}
+              <div style="font-size:12px;color:#7dd3fc;">대장: ${c.chief_opinion}</div>
+              ${c.risk_opinion ? `<div style="font-size:12px;color:#fcd34d;">리스크: ${c.risk_opinion}</div>` : ''}
+              ${c.compliance_opinion ? `<div style="font-size:12px;color:#93c5fd;">준법감시: ${c.compliance_opinion}</div>` : ''}
               <div style="font-size:12px;color:#86efac;">${c.trader_execution_plan ? c.trader_execution_plan + ' · ' : ''}${c.execution_note}</div>
-            </div>
-          `;
+            </div>`;
           }).join('')
-        : '<div class="card" style="color:var(--muted);">아직 6단계 팀 협의 기록이 없습니다. 사이클을 실행해보세요.</div>';
+        : '<div class="card" style="color:var(--muted);">아직 6단계 협의 기록이 없습니다.</div>';
 
-      const supEl = document.getElementById('supervisionList');
-      supEl.innerHTML = (state.supervision_events || []).length
-        ? state.supervision_events.slice(0, 6).map(e => `
-            <div class="card" style="padding:8px 10px;font-size:12px;">
-              <span class="badge ${e.event_type.includes('SUSPENDED') ? 'red' : 'blue'}">${e.event_type}</span>
-              <strong>${e.agent_name}</strong>: ${e.reason}
-            </div>
-          `).join('')
-        : '<div class="card" style="color:var(--muted);">대장 감시 특이사항 없음</div>';
+      document.getElementById('supervisionList').innerHTML = (state.supervision_events || []).length
+        ? state.supervision_events.slice(0, 6).map(e => `<div class="card" style="padding:8px 10px;font-size:12px;"><span class="badge ${e.event_type.includes('SUSPENDED') ? 'red' : 'blue'}">${e.event_type}</span> <strong>${e.agent_name}</strong>: ${e.reason}</div>`).join('')
+        : '<div class="card" style="color:var(--muted);">특이사항 없음</div>';
     }
 
     async function saveChiefConfig() {
       const current = FM_STATE?.chief || {};
-      const payload = {
-        ...current,
-        ai_provider: document.getElementById('chiefProvider').value,
-        ai_model: document.getElementById('chiefModel').value,
-        strictness: document.getElementById('chiefStrictness').value,
-        global_max_drawdown_pct: Number(document.getElementById('chiefMaxDd').value),
-        anomaly_max_trades_per_day: Number(document.getElementById('chiefAnomalyTrades').value),
-        anomaly_max_rejections_streak: Number(document.getElementById('chiefAnomalyRejections').value),
-        auto_suspend_enabled: document.getElementById('chiefAutoSuspend').value === 'true',
-        fund_manager_mode_enabled: document.getElementById('chiefAutoRun').value === 'true',
-        custom_instructions: document.getElementById('chiefInstructions').value,
-      };
-      await api('/api/fund-managers/chief', { method: 'PUT', body: JSON.stringify(payload) });
-      showToast('대장 에이전트 설정을 저장했습니다.');
+      await api('/api/fund-managers/chief', {
+        method: 'PUT',
+        body: JSON.stringify({
+          ...current,
+          ai_provider: document.getElementById('chiefProvider').value,
+          ai_model: document.getElementById('chiefModel').value,
+          strictness: document.getElementById('chiefStrictness').value,
+          global_max_drawdown_pct: Number(document.getElementById('chiefMaxDd').value),
+          anomaly_max_trades_per_day: Number(document.getElementById('chiefAnomalyTrades').value),
+          anomaly_max_rejections_streak: Number(document.getElementById('chiefAnomalyRejections').value),
+          auto_suspend_enabled: document.getElementById('chiefAutoSuspend').value === 'true',
+          fund_manager_mode_enabled: document.getElementById('chiefAutoRun').value === 'true',
+          custom_instructions: document.getElementById('chiefInstructions').value,
+        }),
+      });
+      showToast('대장 설정을 저장했습니다.');
       await loadFundManagers();
     }
 
     async function saveDeskConfig() {
       const current = FM_STATE?.desk || {};
-      const payload = {
-        ...current,
-        firm_max_single_symbol_pct: Number(document.getElementById('deskMaxSymbolPct').value),
-        firm_max_volatility_pct: Number(document.getElementById('deskMaxVolPct').value),
-        max_firm_trades_per_day: Number(document.getElementById('deskMaxFirmTrades').value),
-        prefer_limit_above_cad: Number(document.getElementById('deskLimitAbove').value),
-        research_analyst: {
-          ...(current.research_analyst || {}),
-          ai_provider: document.getElementById('deskAnalystProvider').value,
-          ai_model: document.getElementById('deskAnalystModel').value,
-        },
-        risk_manager: {
-          ...(current.risk_manager || {}),
-          veto_power: document.getElementById('deskRiskVeto').value === 'true',
-        },
-        compliance_officer: {
-          ...(current.compliance_officer || {}),
-          veto_power: document.getElementById('deskCompVeto').value === 'true',
-        },
-      };
-      await api('/api/fund-managers/desk', { method: 'PUT', body: JSON.stringify(payload) });
+      await api('/api/fund-managers/desk', {
+        method: 'PUT',
+        body: JSON.stringify({
+          ...current,
+          firm_max_single_symbol_pct: Number(document.getElementById('deskMaxSymbolPct').value),
+          firm_max_factor_pct: Number(document.getElementById('deskMaxFactorPct').value),
+          firm_max_volatility_pct: Number(document.getElementById('deskMaxVolPct').value),
+          max_firm_trades_per_day: Number(document.getElementById('deskMaxFirmTrades').value),
+          prefer_limit_above_cad: Number(document.getElementById('deskLimitAbove').value),
+          research_analyst: { ...(current.research_analyst || {}), ai_provider: document.getElementById('deskAnalystProvider').value, ai_model: document.getElementById('deskAnalystModel').value },
+          risk_manager: { ...(current.risk_manager || {}), veto_power: document.getElementById('deskRiskVeto').value === 'true' },
+          compliance_officer: { ...(current.compliance_officer || {}), veto_power: document.getElementById('deskCompVeto').value === 'true' },
+        }),
+      });
       showToast('전문 데스크 통제 설정을 저장했습니다.');
+      await loadFundManagers();
+    }
+
+    async function reallocateCapital() {
+      const res = await api('/api/fund-managers/reallocate', { method: 'POST' });
+      showToast(res.message || res.reason);
       await loadFundManagers();
     }
 
@@ -1343,56 +1031,289 @@
       const name = document.getElementById('agtName').value.trim();
       if (!name) return showToast('에이전트 이름을 입력하세요.');
       const payload = {
-        name,
-        personality: document.getElementById('agtPersonality').value,
-        ai_provider: document.getElementById('agtProvider').value,
-        ai_model: document.getElementById('agtModel').value,
-        allocated_budget: Number(document.getElementById('agtBudget').value),
-        budget_currency: document.getElementById('agtCurrency').value,
-        max_drawdown_pct: Number(document.getElementById('agtMaxDd').value),
-        max_single_trade_pct: Number(document.getElementById('agtMaxTradePct').value),
-        max_daily_trades: Number(document.getElementById('agtMaxDailyTrades').value),
-        min_recommendation_score: Number(document.getElementById('agtMinScore').value),
+        name, personality: document.getElementById('agtPersonality').value,
+        ai_provider: document.getElementById('agtProvider').value, ai_model: document.getElementById('agtModel').value,
+        allocated_budget: Number(document.getElementById('agtBudget').value), budget_currency: document.getElementById('agtCurrency').value,
+        max_drawdown_pct: Number(document.getElementById('agtMaxDd').value), max_single_trade_pct: Number(document.getElementById('agtMaxTradePct').value),
+        max_daily_trades: Number(document.getElementById('agtMaxDailyTrades').value), min_recommendation_score: Number(document.getElementById('agtMinScore').value),
         allowed_currencies: document.getElementById('agtAllowedCurrencies').value.split(','),
-        execution_policy: document.getElementById('agtExecPolicy').value,
-        custom_instructions: document.getElementById('agtInstructions').value,
+        execution_policy: document.getElementById('agtExecPolicy').value, custom_instructions: document.getElementById('agtInstructions').value,
       };
-      if (editId) {
-        await api(`/api/fund-managers/agents/${editId}`, { method: 'PUT', body: JSON.stringify(payload) });
-        showToast(`에이전트 '${name}' 설정을 수정했습니다.`);
-      } else {
-        await api('/api/fund-managers/agents', { method: 'POST', body: JSON.stringify(payload) });
-        showToast(`새 에이전트 '${name}'를 추가했습니다.`);
-      }
+      if (editId) await api(`/api/fund-managers/agents/${editId}`, { method: 'PUT', body: JSON.stringify(payload) });
+      else await api('/api/fund-managers/agents', { method: 'POST', body: JSON.stringify(payload) });
+      showToast(`에이전트 '${name}' 저장 완료`);
       resetAgentForm();
       await loadFundManagers();
     }
 
     async function setAgentStatus(agentId, status) {
-      await api(`/api/fund-managers/agents/${agentId}/status`, {
-        method: 'POST',
-        body: JSON.stringify({ status, reason: status === 'ACTIVE' ? '대장/사용자 활동 재개 승인' : '사용자 일시정지' }),
-      });
-      showToast(`에이전트 상태가 ${status}로 변경되었습니다.`);
+      await api(`/api/fund-managers/agents/${agentId}/status`, { method: 'POST', body: JSON.stringify({ status }) });
       await loadFundManagers();
     }
 
     async function deleteAgent(agentId) {
-      if (!confirm('이 부하 에이전트를 삭제하시겠습니까?')) return;
+      if (!confirm('삭제하시겠습니까?')) return;
       await api(`/api/fund-managers/agents/${agentId}`, { method: 'DELETE' });
-      showToast('에이전트를 삭제했습니다.');
       await loadFundManagers();
     }
 
     async function runFundManagerCycle(agentId = null) {
+      const res = await api('/api/fund-managers/run-cycle', { method: 'POST', body: JSON.stringify(agentId ? { agent_id: agentId } : {}) });
+      showToast(`사이클 완료: 협의 ${res.consultations_count}건, 감시 ${res.supervision_events_count}건`);
+      await Promise.all([loadFundManagers(), loadProposals(), loadAudit()]);
+    }
+
+    // --- Analytics, Backtest, Rebalancer, Dividends & TFSA Ledger ---
+    function parseWeightsText(txt) {
+      const weights = {};
+      txt.split(',').forEach(part => {
+        const [sym, val] = part.split(':').map(s => s.trim());
+        if (sym && Number(val) > 0) weights[sym.toUpperCase()] = Number(val);
+      });
+      return weights;
+    }
+
+    function renderBacktestSvg(dates, portCurve, benchCurve, benchName) {
+      const all = [...portCurve, ...benchCurve];
+      const minV = Math.min(...all), maxV = Math.max(...all);
+      const span = Math.max(maxV - minV, 1);
+      const W = 540, H = 160, pad = 16;
+      const toPts = arr => arr.map((v, i) => {
+        const x = pad + (i / Math.max(arr.length - 1, 1)) * (W - 2 * pad);
+        const y = (H - pad) - ((v - minV) / span) * (H - 2 * pad);
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      }).join(' ');
+      return `
+        <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:170px;display:block;">
+          <polyline fill="none" stroke="#38bdf8" stroke-width="2.5" points="${toPts(portCurve)}" />
+          <polyline fill="none" stroke="#f59e0b" stroke-width="2" stroke-dasharray="4 3" points="${toPts(benchCurve)}" />
+        </svg>
+        <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--muted);">
+          <span><span style="color:#38bdf8;">━</span> 내 포트폴리오 ($${portCurve[portCurve.length - 1].toLocaleString()})</span>
+          <span><span style="color:#f59e0b;">┅</span> ${benchName} ($${benchCurve[benchCurve.length - 1].toLocaleString()})</span>
+          <span>${dates[0] || ''} ~ ${dates[dates.length - 1] || ''}</span>
+        </div>
+      `;
+    }
+
+    async function runBacktestAndMc() {
+      const weights = parseWeightsText(document.getElementById('btWeights').value);
+      const initial_capital_cad = Number(document.getElementById('btCapital').value) || 10000;
+      const benchmark = document.getElementById('btBenchmark').value;
+      const [bt, mc] = await Promise.all([
+        api('/api/analytics/backtest', { method: 'POST', body: JSON.stringify({ weights, initial_capital_cad, benchmark }) }),
+        api('/api/analytics/monte-carlo', { method: 'POST', body: JSON.stringify({ weights, initial_capital_cad, benchmark }) }),
+      ]);
+      document.getElementById('btMetrics').innerHTML = `
+        <span class="badge ${bt.total_return_pct >= 0 ? 'green' : 'red'}">수익률: ${bt.total_return_pct}%</span>
+        <span class="badge ${bt.alpha_pct >= 0 ? 'green' : 'amber'}">알파(${bt.benchmark} 대비): ${bt.alpha_pct >= 0 ? '+' : ''}${bt.alpha_pct}%</span>
+        <span class="badge amber">최대낙폭(MDD): -${bt.max_drawdown_pct}%</span>
+        <span class="badge blue">샤프: ${bt.sharpe_ratio} · 소르티노: ${bt.sortino_ratio}</span>
+        <span class="badge blue">몬테카를로 P10/P50/P90: $${mc.p10_cad.toLocaleString()} / $${mc.p50_cad.toLocaleString()} / $${mc.p90_cad.toLocaleString()} (손실확률 ${mc.prob_loss_pct}%)</span>
+      `;
+      document.getElementById('btChart').innerHTML = renderBacktestSvg(bt.dates, bt.portfolio_curve, bt.benchmark_curve, bt.benchmark);
+    }
+
+    async function saveAndPreviewRebalance() {
+      const weights = parseWeightsText(document.getElementById('rebTargetsInput').value);
+      const targets = Object.entries(weights).map(([symbol, target_weight_pct]) => ({ symbol, target_weight_pct }));
+      await api('/api/tfsa/targets', { method: 'PUT', body: JSON.stringify(targets) });
+      const extra_cash_cad = Number(document.getElementById('rebExtraCash').value) || 0;
+      const plan = await api('/api/tfsa/rebalance', { method: 'POST', body: JSON.stringify({ extra_cash_cad }) });
+      document.getElementById('rebalanceTable').innerHTML = `
+        <table><thead><tr><th>티커</th><th>현재→목표</th><th>조치</th><th>수량</th><th>예상금액(CAD)</th></tr></thead><tbody>
+          ${plan.actions.map(a => `<tr><td><strong>${a.symbol}</strong>${a.cad_alternative ? `<br><small style="color:#7dd3fc;">대안: ${a.cad_alternative}</small>` : ''}</td><td>${a.current_pct}% → ${a.target_pct}%</td><td><span class="badge ${a.side === 'BUY' ? 'green' : a.side === 'SELL' ? 'red' : 'blue'}">${a.side}</span></td><td>${a.shares}</td><td>$${a.estimated_order_cad.toLocaleString()}</td></tr>`).join('')}
+        </tbody></table>
+      `;
+    }
+
+    async function queueRebalanceProposals() {
+      const extra_cash_cad = Number(document.getElementById('rebExtraCash').value) || 0;
+      const res = await api('/api/tfsa/rebalance/propose', { method: 'POST', body: JSON.stringify({ extra_cash_cad }) });
+      showToast(`${res.created_count}건의 리밸런싱 주문을 승인 큐에 올렸습니다.`);
+      await loadProposals();
+    }
+
+    async function loadDividendsAndLedger() {
+      const [div, led] = await Promise.all([api('/api/tfsa/dividends'), api('/api/tfsa/ledger')]);
+      document.getElementById('dividendSummary').innerHTML = `
+        <span class="badge green">연 순배당: $${div.net_annual_cad.toLocaleString()} CAD (월 $${div.net_monthly_cad.toLocaleString()})</span>
+        <span class="badge blue">순 배당률: ${div.portfolio_net_yield_pct}%</span>
+        <span class="badge amber">미국 원천징수 손실(15%): -$${div.us_withholding_tax_cad.toLocaleString()} CAD</span>
+        <span class="badge green">5년 DRIP 예상자산: $${div.drip_5yr[div.drip_5yr.length - 1].projected_equity_cad.toLocaleString()} CAD</span>
+      `;
+      document.getElementById('dividendTable').innerHTML = div.holdings.length
+        ? `<table><thead><tr><th>티커</th><th>주기</th><th>배당률</th><th>세후 연배당</th></tr></thead><tbody>${div.holdings.map(h => `<tr><td><strong>${h.symbol}</strong></td><td>${h.frequency}</td><td>${h.yield_pct}%</td><td>$${h.net_annual_cad.toLocaleString()} CAD</td></tr>`).join('')}</tbody></table>`
+        : '<span style="color:var(--muted);font-size:12px;">보유 종목 없음</span>';
+
+      const s = led.summary;
+      document.getElementById('tfsaRoomSummary').innerHTML = `
+        <span class="badge blue">금년 잔여 한도: $${s.remaining_room_this_year_cad.toLocaleString()} CAD</span>
+        <span class="badge green">내년 1월1일 복원 예정: $${s.next_year_jan1_projected_room_cad.toLocaleString()} CAD</span>
+        ${s.over_contribution_cad > 0 ? `<span class="badge red">CRA 초과 페널티: 월 $${s.cra_monthly_penalty_cad.toLocaleString()} CAD</span>` : ''}
+      `;
+      document.getElementById('tfsaLedgerList').innerHTML = (led.transactions || []).slice(0, 6).map(t => `
+        <div class="card" style="padding:7px 10px;font-size:12px;display:flex;justify-content:space-between;align-items:center;">
+          <span><span class="badge ${t.tx_type === 'CONTRIBUTION' ? 'green' : 'amber'}">${t.tx_type}</span> ${t.tx_date} · $${t.amount_cad.toLocaleString()} CAD ${t.note ? '· ' + t.note : ''}</span>
+          <button style="padding:2px 8px;font-size:11px;" onclick="deleteTfsaTx('${t.tx_id}')">삭제</button>
+        </div>
+      `).join('');
+    }
+
+    async function addTfsaTx() {
+      const amount_cad = Number(document.getElementById('txAmount').value);
+      const tx_date = document.getElementById('txDate').value || new Date().toISOString().slice(0, 10);
+      if (!amount_cad || amount_cad <= 0) return showToast('금액을 입력하세요.');
+      await api('/api/tfsa/ledger', {
+        method: 'POST',
+        body: JSON.stringify({ tx_type: document.getElementById('txType').value, amount_cad, tx_date, note: document.getElementById('txNote').value }),
+      });
+      document.getElementById('txAmount').value = '';
+      await loadDividendsAndLedger();
+    }
+
+    async function deleteTfsaTx(id) {
+      await api(`/api/tfsa/ledger/${id}`, { method: 'DELETE' });
+      await loadDividendsAndLedger();
+    }
+
+    // --- Portfolio, Settings, Connections, Backup & PIN ---
+    async function loadPortfolio() {
+      const [p, bd] = await Promise.all([api('/api/portfolio'), api('/api/analytics/portfolio')]);
+      document.getElementById('equityBadge').textContent = `총 평가자산: $${p.total_equity_cad.toLocaleString()} CAD (현금 $${p.cash_cad.toLocaleString()} CAD / $${p.cash_usd.toLocaleString()} USD) · ${p.connection_mode}`;
+      document.getElementById('tfsaRoomBadge').textContent = `TFSA 잔여 한도: $${p.tfsa_available_room_cad.toLocaleString()} CAD`;
+      if (p.sync_error) showToast(p.sync_error);
+      document.getElementById('holdingsBody').innerHTML = p.positions.map(pos => `
+        <tr>
+          <td><strong>${pos.symbol}</strong><br><small style="color:var(--muted)">${pos.asset_type}</small></td>
+          <td>${pos.quantity}</td><td>$${pos.avg_cost.toFixed(2)} ${pos.currency}</td><td>$${pos.market_price.toFixed(2)}</td>
+          <td>$${pos.market_value_cad.toLocaleString()}</td>
+          <td class="${pos.unrealized_pnl_cad >= 0 ? 'up' : 'down'}">${pos.unrealized_pnl_cad >= 0 ? '+' : ''}$${pos.unrealized_pnl_cad.toLocaleString()} (${pos.unrealized_pnl_pct}%)</td>
+          <td>${pos.weight_pct}%</td>
+        </tr>
+      `).join('');
+
+      const curSplit = bd.currency_split_cad || {};
+      const secEntries = Object.entries(bd.sector_split_cad || {});
+      document.getElementById('breakdownBar').innerHTML =
+        `<span class="badge blue">CAD 자산: $${Number(curSplit.CAD || 0).toLocaleString()}</span>
+         <span class="badge amber">USD 자산(CAD환산): $${Number(curSplit.USD_IN_CAD || 0).toLocaleString()}</span>` +
+        secEntries.map(([k, v]) => `<span class="badge">${k}: $${Number(v).toLocaleString()}</span>`).join('');
+    }
+
+    async function loadSettings() {
+      const s = await api('/api/settings');
+      document.getElementById('setTfsaRoom').value = s.tfsa_available_room_cad;
+      document.getElementById('setMaxOrder').value = s.max_single_order_cad;
+      document.getElementById('setMaxWeight').value = s.max_single_position_pct;
+      document.getElementById('setRiskProfile').value = s.risk_profile;
+      document.getElementById('setUsdAccount').value = String(s.ws_has_usd_account);
+      document.getElementById('setDryRun').value = String(s.dry_run);
+      const modeBadge = document.getElementById('modeBadge');
+      modeBadge.textContent = (s.dry_run || !s.live_trading_enabled) ? 'DRY-RUN 시뮬레이션' : 'LIVE TRADING 활성';
+      modeBadge.className = `badge ${(s.dry_run || !s.live_trading_enabled) ? 'amber' : 'red'}`;
+    }
+
+    async function saveSettings() {
+      const current = await api('/api/settings');
+      await api('/api/settings', {
+        method: 'PUT',
+        body: JSON.stringify({
+          ...current,
+          tfsa_available_room_cad: Number(document.getElementById('setTfsaRoom').value),
+          max_single_order_cad: Number(document.getElementById('setMaxOrder').value),
+          max_single_position_pct: Number(document.getElementById('setMaxWeight').value),
+          risk_profile: document.getElementById('setRiskProfile').value,
+          ws_has_usd_account: document.getElementById('setUsdAccount').value === 'true',
+          dry_run: document.getElementById('setDryRun').value === 'true',
+        }),
+      });
+      showToast('설정을 저장하고 추천 점수를 재계산했습니다.');
+      await Promise.all([loadSettings(), loadRecommendations(), loadPortfolio()]);
+    }
+
+    async function loadAudit() {
+      const data = await api('/api/audit?limit=8');
+      document.getElementById('auditList').innerHTML = data.logs.map(l => `<div class="card" style="padding:8px 10px;font-size:12px;"><span class="badge blue">${l.event_type}</span> ${l.summary}</div>`).join('');
+    }
+
+    async function loadConnections() {
+      const data = await api('/api/connections');
+      const ws = data.wealthsimple || {};
+      const stored = ws.stored_connection;
+      const badge = document.getElementById('wsStatusBadge');
+      const status = stored ? stored.status : (ws.env_credentials_present ? 'ENV_READY' : 'DISCONNECTED');
+      badge.textContent = status;
+      badge.className = `badge ${status === 'CONNECTED' ? 'green' : status.includes('SAVED') || status.includes('REGISTERED') ? 'blue' : 'amber'}`;
+      if (stored?.metadata?.user_id) document.getElementById('wsUserId').value = stored.metadata.user_id;
+      if (stored) document.getElementById('wsLiveEnabled').value = String(Boolean(stored.live_enabled));
+    }
+
+    async function saveWsKeys() {
+      await api('/api/connections/wealthsimple', { method: 'POST', body: JSON.stringify({ snaptrade_client_id: document.getElementById('wsClientId').value, snaptrade_consumer_key: document.getElementById('wsConsumerKey').value, snaptrade_user_id: document.getElementById('wsUserId').value, live_enabled: document.getElementById('wsLiveEnabled').value === 'true' }) });
+      showToast('SnapTrade 키를 저장했습니다.'); await loadConnections();
+    }
+    async function registerSnapTradeUser() { await api('/api/connections/wealthsimple/register', { method: 'POST', body: JSON.stringify({ user_id: document.getElementById('wsUserId').value }) }); showToast('유저 등록 완료'); await loadConnections(); }
+    async function openWsPortal() { const res = await api('/api/connections/wealthsimple/portal', { method: 'POST', body: JSON.stringify({ trade_enabled: document.getElementById('wsLiveEnabled').value === 'true' }) }); document.getElementById('wsPortalLinkBox').innerHTML = `<a href="${res.redirect_uri}" target="_blank" style="color:#38bdf8;">Wealthsimple 로그인 열기 ↗</a>`; window.open(res.redirect_uri, '_blank', 'noopener'); }
+    async function fetchWsAccounts() { const res = await api('/api/connections/wealthsimple/accounts'); const sel = document.getElementById('wsAccountSelect'); sel.innerHTML = res.accounts.length ? res.accounts.map(a => `<option value="${a.account_id}">${a.is_tfsa ? '[TFSA] ' : ''}${a.name}</option>`).join('') : '<option value="">계좌 없음</option>'; }
+    async function selectWsAccount() { const account_id = document.getElementById('wsAccountSelect').value; if (!account_id) return; await api('/api/connections/wealthsimple/select-account', { method: 'POST', body: JSON.stringify({ account_id }) }); showToast('TFSA 계좌 연동 완료'); await Promise.all([loadConnections(), loadPortfolio()]); }
+
+    async function uploadRestoreZip() {
+      const file = document.getElementById('restoreZipInput').files[0];
+      if (!file) return showToast('복원할 ZIP 파일을 선택하세요.');
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await fetch('/api/ops/restore', { method: 'POST', body: fd });
+      const data = await res.json();
+      if (!res.ok) return showToast(data.detail || '복원 실패');
+      showToast('백업 DB 복원이 완료되었습니다. 페이지를 새로 불러옵니다.');
+      setTimeout(() => location.reload(), 1200);
+    }
+
+    async function checkAuthStatus() {
+      const res = await fetch('/api/auth/status').then(r => r.json());
+      const badge = document.getElementById('pinStatusBadge');
+      badge.textContent = res.pin_enabled ? 'PIN 잠금 활성' : 'PIN 미설정';
+      badge.className = `badge ${res.pin_enabled ? 'green' : 'blue'}`;
+      document.getElementById('lockBtn').style.display = res.pin_enabled ? 'inline-block' : 'none';
+      document.getElementById('pinModal').style.display = (res.pin_enabled && !res.unlocked) ? 'grid' : 'none';
+      return res;
+    }
+
+    async function configurePin() {
+      const pin = document.getElementById('newPinInput').value;
+      const res = await api('/api/auth/pin', { method: 'POST', body: JSON.stringify({ pin }) });
+      document.getElementById('newPinInput').value = '';
+      showToast(res.pin_enabled ? 'PIN 잠금이 활성화되었습니다.' : 'PIN 잠금이 해제되었습니다.');
+      await checkAuthStatus();
+    }
+
+    async function unlockPin() {
+      const pin = document.getElementById('unlockPinInput').value;
       try {
-        const res = await api('/api/fund-managers/run-cycle', {
-          method: 'POST',
-          body: JSON.stringify(agentId ? { agent_id: agentId } : {}),
-        });
-        showToast(`사이클 완료: 협의 ${res.consultations_count}건, 감시 이벤트 ${res.supervision_events_count}건`);
-        await Promise.all([loadFundManagers(), loadProposals(), loadAudit()]);
+        await api('/api/auth/unlock', { method: 'POST', body: JSON.stringify({ pin }) });
+        document.getElementById('unlockPinInput').value = '';
+        document.getElementById('pinModal').style.display = 'none';
+        await bootstrapAll();
       } catch (e) { showToast(e.message); }
+    }
+
+    async function logoutPin() {
+      await api('/api/auth/logout', { method: 'POST' });
+      document.getElementById('pinModal').style.display = 'grid';
+    }
+
+    // --- Tab Routing & Real-Time SSE ---
+    function switchTab(tabId) {
+      const validIds = ['tab-market', 'tab-recs', 'tab-orders', 'tab-fm', 'tab-analytics', 'tab-portfolio'];
+      const target = validIds.includes(tabId) ? tabId : 'tab-market';
+      document.querySelectorAll('.tab-panel').forEach(el => el.classList.toggle('active', el.id === target));
+      document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.toggle('active', btn.dataset.tab === target));
+      try {
+        localStorage.setItem('maple_active_tab', target);
+        if (window.location.hash !== `#${target}`) history.replaceState(null, '', `#${target}`);
+      } catch (_) {}
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
     function updateSyncBadge(isoTime) {
@@ -1411,72 +1332,40 @@
       if (typeof EventSource === 'undefined') return;
       const es = new EventSource('/api/stream');
       es.addEventListener('status', (ev) => {
-        try {
-          const data = JSON.parse(ev.data);
-          if (data.last_refreshed_at) updateSyncBadge(data.last_refreshed_at);
-        } catch (_) {}
+        try { const d = JSON.parse(ev.data); if (d.last_refreshed_at) updateSyncBadge(d.last_refreshed_at); } catch (_) {}
       });
       es.addEventListener('market_updated', (ev) => {
-        try {
-          const data = JSON.parse(ev.data);
-          syncLiveViews(data.updated_at).catch(() => {});
-        } catch (_) {
-          syncLiveViews().catch(() => {});
-        }
+        try { const d = JSON.parse(ev.data); syncLiveViews(d.updated_at).catch(() => {}); } catch (_) { syncLiveViews().catch(() => {}); }
       });
       es.addEventListener('fund_managers_updated', () => {
         Promise.all([loadFundManagers(), loadProposals(), loadAudit()]).catch(() => {});
       });
     }
 
-    function switchTab(tabId) {
-      const validIds = ['tab-market', 'tab-recs', 'tab-orders', 'tab-fm', 'tab-portfolio'];
-      const target = validIds.includes(tabId) ? tabId : 'tab-market';
-      document.querySelectorAll('.tab-panel').forEach(el => {
-        el.classList.toggle('active', el.id === target);
-      });
-      document.querySelectorAll('.tab-btn').forEach(btn => {
-        btn.classList.toggle('active', btn.dataset.tab === target);
-      });
-      try {
-        localStorage.setItem('maple_active_tab', target);
-        if (window.location.hash !== `#${target}`) {
-          history.replaceState(null, '', `#${target}`);
-        }
-      } catch (_) {}
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+    async function bootstrapAll() {
+      await Promise.all([
+        loadMarket(), loadRecommendations(), loadPortfolio(), loadProposals(),
+        loadAudit(), loadSettings(), loadConnections(), loadNotifications(),
+        loadDividendsAndLedger(), saveAndPreviewRebalance(), runBacktestAndMc(),
+        syncAiModels(false).then(() => loadFundManagers()),
+      ]);
+      updateSyncBadge();
+      connectLiveStream();
     }
 
-    (function restoreInitialTab() {
+    (function init() {
       const hashTab = (window.location.hash || '').replace(/^#/, '');
       let savedTab = '';
       try { savedTab = localStorage.getItem('maple_active_tab') || ''; } catch (_) {}
       switchTab(hashTab || savedTab || 'tab-market');
+      document.getElementById('txDate').value = new Date().toISOString().slice(0, 10);
+      checkAuthStatus().then(auth => {
+        if (!auth.pin_enabled || auth.unlocked) bootstrapAll().catch(err => showToast(err.message));
+      });
     })();
 
-    Promise.all([
-      loadMarket(),
-      loadRecommendations(),
-      loadPortfolio(),
-      loadProposals(),
-      loadAudit(),
-      loadSettings(),
-      loadConnections(),
-      syncAiModels(false).then(() => loadFundManagers()),
-    ])
-      .then(() => {
-        updateSyncBadge();
-        connectLiveStream();
-      })
-      .catch(err => showToast(err.message));
-
-    setInterval(() => {
-      syncLiveViews().catch(() => {});
-    }, 60000);
-
-    document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) syncLiveViews().catch(() => {});
-    });
+    setInterval(() => { syncLiveViews().catch(() => {}); }, 60000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) syncLiveViews().catch(() => {}); });
   </script>
 </body>
 </html>

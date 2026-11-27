@@ -3,14 +3,33 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 import math
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
 from shared.config import Settings, get_settings
 from shared.schemas import AssetQuote, AssetType, Currency, MarketIndex
+
+if TYPE_CHECKING:
+    from shared.storage import InvestmentRepository
+
+
+CAD_CDR_ALTERNATIVES: dict[str, tuple[str, str]] = {
+    "NVDA": ("NVDA.NE", "Cboe Canada 상장 NVDA CDR — Wealthsimple CAD 0% 환전수수료 거래 가능"),
+    "MSFT": ("MSFT.NE", "Cboe Canada 상장 MSFT CDR — Wealthsimple CAD 0% 환전수수료 거래 가능"),
+    "AAPL": ("AAPL.NE", "Cboe Canada 상장 AAPL CDR — Wealthsimple CAD 0% 환전수수료 거래 가능"),
+    "AMZN": ("AMZN.NE", "Cboe Canada 상장 AMZN CDR — Wealthsimple CAD 0% 환전수수료 거래 가능"),
+    "GOOGL": ("GOOG.NE", "Cboe Canada 상장 Alphabet CDR — CAD 거래 가능"),
+    "META": ("META.NE", "Cboe Canada 상장 META CDR — CAD 거래 가능"),
+    "VOO": ("VFV.TO", "TSX 상장 Vanguard S&P 500 CAD ETF — 1.5% 환전수수료 절감"),
+    "SPY": ("VFV.TO", "TSX 상장 Vanguard S&P 500 CAD ETF — 1.5% 환전수수료 절감"),
+    "QQQM": ("XQQ.TO / QQC.TO", "TSX 상장 NASDAQ-100 CAD ETF — 1.5% 환전수수료 절감"),
+    "QQQ": ("XQQ.TO / QQC.TO", "TSX 상장 NASDAQ-100 CAD ETF — 1.5% 환전수수료 절감"),
+    "VT": ("XEQT.TO", "TSX 상장 글로벌 올인원 CAD ETF — 1.5% 환전수수료 절감"),
+}
 
 
 _BASELINE_UNIVERSE: list[dict[str, Any]] = [
@@ -351,16 +370,19 @@ class MarketDataProvider:
     """Provides live Yahoo Finance quotes/indices with deterministic baseline fallback."""
 
     _TTL_SECONDS = 30.0
-    _YAHOO_CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range=3mo&interval=1d"
+    _YAHOO_CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range={range_str}&interval=1d"
+    _YAHOO_SEARCH_URL = "https://query1.finance.yahoo.com/v1/finance/search"
     _HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; MapleFolio/0.1)"}
 
     def __init__(
         self,
         settings: Settings | None = None,
         http_client: httpx.Client | None = None,
+        repo: InvestmentRepository | None = None,
     ) -> None:
         self.settings = settings or get_settings()
         self._http_client = http_client
+        self.repo = repo
         self._quote_cache: dict[str, tuple[float, dict[str, float]]] = {}
         self.last_data_source: str = "BASELINE"
 
@@ -375,7 +397,7 @@ class MarketDataProvider:
         if cached and (now - cached[0]) < self._TTL_SECONDS:
             return cached[1]
 
-        url = self._YAHOO_CHART_URL.format(symbol=symbol)
+        url = self._YAHOO_CHART_URL.format(symbol=symbol, range_str="3mo")
         try:
             if self._http_client is not None:
                 resp = self._http_client.get(url, headers=self._HEADERS, timeout=6.0)
@@ -466,21 +488,32 @@ class MarketDataProvider:
             self.last_data_source = "LIVE_YAHOO"
         return out
 
+    def _merged_universe_dicts(self) -> list[dict[str, Any]]:
+        merged: list[dict[str, Any]] = [dict(item) for item in _BASELINE_UNIVERSE]
+        seen = {item["symbol"] for item in merged}
+        if self.repo is not None:
+            for custom in self.repo.list_custom_quotes():
+                if custom.symbol not in seen:
+                    merged.append(custom.model_dump())
+                    seen.add(custom.symbol)
+        return merged
+
     def list_universe(self) -> list[AssetQuote]:
-        """Return all tracked stocks, ETFs, and funds enriched with live Yahoo quotes."""
+        """Return all tracked + custom stocks, ETFs, and funds enriched with live Yahoo quotes."""
+        base_items = self._merged_universe_dicts()
         if not self.settings.live_market_data:
             self.last_data_source = "BASELINE"
-            return [AssetQuote.model_validate(item) for item in _BASELINE_UNIVERSE]
+            return [AssetQuote.model_validate(item) for item in base_items]
 
         tradable_symbols = [
-            item["symbol"] for item in _BASELINE_UNIVERSE if item.get("wealthsimple_tradable", True)
+            item["symbol"] for item in base_items if item.get("wealthsimple_tradable", True)
         ]
         with ThreadPoolExecutor(max_workers=6) as pool:
             fetched = dict(zip(tradable_symbols, pool.map(self._fetch_yahoo_chart, tradable_symbols)))
 
         live_hits = 0
         quotes: list[AssetQuote] = []
-        for raw in _BASELINE_UNIVERSE:
+        for raw in base_items:
             data = dict(raw)
             live = fetched.get(data["symbol"])
             if live:
@@ -499,7 +532,7 @@ class MarketDataProvider:
     def get_quote(self, symbol: str) -> AssetQuote | None:
         """Look up a single security quote by symbol, refreshing live price when enabled."""
         target = symbol.strip().upper()
-        for raw in _BASELINE_UNIVERSE:
+        for raw in self._merged_universe_dicts():
             if raw["symbol"] == target:
                 data = dict(raw)
                 if self.settings.live_market_data and data.get("wealthsimple_tradable", True):
@@ -513,3 +546,150 @@ class MarketDataProvider:
                         data["volatility_pct"] = live["volatility_pct"]
                 return AssetQuote.model_validate(data)
         return None
+
+    def search_tickers(self, query: str) -> list[dict[str, Any]]:
+        """Search TSX / US tickers via Yahoo Finance search with local universe fallback."""
+        q = query.strip()
+        if not q:
+            return []
+        if self.settings.live_market_data:
+            try:
+                if self._http_client is not None:
+                    resp = self._http_client.get(
+                        self._YAHOO_SEARCH_URL,
+                        params={"q": q, "quotesCount": 8, "newsCount": 0},
+                        headers=self._HEADERS,
+                        timeout=5.0,
+                    )
+                else:
+                    with httpx.Client(timeout=5.0, follow_redirects=True) as client:
+                        resp = client.get(
+                            self._YAHOO_SEARCH_URL,
+                            params={"q": q, "quotesCount": 8, "newsCount": 0},
+                            headers=self._HEADERS,
+                        )
+                if resp.status_code == 200:
+                    quotes = resp.json().get("quotes") or []
+                    results: list[dict[str, Any]] = []
+                    for item in quotes:
+                        sym = str(item.get("symbol") or "").upper()
+                        qtype = str(item.get("quoteType") or "EQUITY").upper()
+                        if not sym or qtype not in {"EQUITY", "ETF", "MUTUALFUND"}:
+                            continue
+                        exch = str(item.get("exchDisp") or item.get("exchange") or "TSX")
+                        currency = "CAD" if sym.endswith((".TO", ".NE", ".V")) else "USD"
+                        asset_type = "ETF" if qtype == "ETF" else ("FUND" if qtype == "MUTUALFUND" else "STOCK")
+                        results.append(
+                            {
+                                "symbol": sym,
+                                "name": str(item.get("shortname") or item.get("longname") or sym),
+                                "exchange": exch,
+                                "asset_type": asset_type,
+                                "currency": currency,
+                                "sector": str(item.get("sector") or "Custom"),
+                            }
+                        )
+                    if results:
+                        return results[:8]
+            except Exception:
+                pass
+
+        q_up = q.upper()
+        local_matches = []
+        for item in self._merged_universe_dicts():
+            if q_up in item["symbol"].upper() or q_up in item["name"].upper():
+                local_matches.append(
+                    {
+                        "symbol": item["symbol"],
+                        "name": item["name"],
+                        "exchange": item["exchange"],
+                        "asset_type": item["asset_type"].value if isinstance(item["asset_type"], AssetType) else item["asset_type"],
+                        "currency": item["currency"].value if isinstance(item["currency"], Currency) else item["currency"],
+                        "sector": item["sector"],
+                    }
+                )
+        return local_matches
+
+    def add_custom_ticker(
+        self,
+        symbol: str,
+        name: str = "",
+        exchange: str = "TSX",
+        asset_type: AssetType = AssetType.STOCK,
+        currency: Currency | None = None,
+        sector: str = "Custom Equity",
+        dividend_yield_pct: float = 0.0,
+        mer_pct: float | None = None,
+    ) -> AssetQuote:
+        """Fetch live metrics (or seed defaults offline) and persist a custom TFSA ticker."""
+        clean_sym = symbol.strip().upper()
+        inferred_cur = currency or (Currency.CAD if clean_sym.endswith((".TO", ".NE", ".V")) else Currency.USD)
+        inferred_exch = exchange or ("TSX" if inferred_cur == Currency.CAD else "NASDAQ")
+
+        live = self._fetch_yahoo_chart(clean_sym) if self.settings.live_market_data else None
+        price = live["price"] if live else 100.0
+        quote = AssetQuote(
+            symbol=clean_sym,
+            name=name.strip() or clean_sym,
+            exchange=inferred_exch,
+            asset_type=asset_type,
+            currency=inferred_cur,
+            sector=sector.strip() or "Custom Equity",
+            price=price,
+            change_pct_1d=live["change_pct_1d"] if live else 0.0,
+            change_pct_3m=live["change_pct_3m"] if live else 5.0,
+            week52_low=live["week52_low"] if live else round(price * 0.85, 2),
+            week52_high=live["week52_high"] if live else round(price * 1.15, 2),
+            mer_pct=mer_pct,
+            dividend_yield_pct=dividend_yield_pct,
+            volatility_pct=live["volatility_pct"] if live else 18.0,
+            tfsa_eligible=True,
+            wealthsimple_tradable=True,
+            bullish_catalysts=[f"사용자 관심 유니버스에 추가된 {clean_sym} 종목 ({inferred_exch})"],
+            bearish_catalysts=["개별 종목 실적·변동성 및 환전 비용 사전 점검 필요"],
+        )
+        if self.repo is not None:
+            self.repo.save_custom_quote(quote)
+        return quote
+
+    def fetch_history_closes(self, symbol: str, range_str: str = "1y") -> list[tuple[str, float]]:
+        """Return [(YYYY-MM-DD, close)] historical prices from Yahoo v8 or synthetic fallback."""
+        clean_sym = symbol.strip().upper()
+        if self.settings.live_market_data:
+            url = self._YAHOO_CHART_URL.format(symbol=clean_sym, range_str=range_str)
+            try:
+                if self._http_client is not None:
+                    resp = self._http_client.get(url, headers=self._HEADERS, timeout=6.0)
+                else:
+                    with httpx.Client(timeout=6.0, follow_redirects=True) as client:
+                        resp = client.get(url, headers=self._HEADERS)
+                if resp.status_code == 200:
+                    res = (resp.json().get("chart", {}).get("result") or [None])[0]
+                    if res:
+                        ts_list = res.get("timestamp") or []
+                        closes = (res.get("indicators", {}).get("quote") or [{}])[0].get("close") or []
+                        series: list[tuple[str, float]] = []
+                        for ts, cl in zip(ts_list, closes):
+                            if ts is not None and cl is not None and float(cl) > 0:
+                                dt_str = datetime.fromtimestamp(int(ts), tz=timezone.utc).strftime("%Y-%m-%d")
+                                series.append((dt_str, round(float(cl), 4)))
+                        if len(series) >= 10:
+                            return series
+            except Exception:
+                pass
+
+        # Deterministic synthetic daily curve fallback for offline/unit-test backtesting
+        q = self.get_quote(clean_sym)
+        base_price = q.price if q else 100.0
+        drift = ((q.change_pct_3m / 100.0) / 63.0) if q else 0.0003
+        vol = ((q.volatility_pct / 100.0) / math.sqrt(252.0)) if q else 0.01
+        days = 63 if range_str == "3mo" else 252
+        out: list[tuple[str, float]] = []
+        p = max(1.0, base_price / ((1.0 + drift) ** days))
+        seed_offset = sum(ord(ch) for ch in clean_sym) % 17
+        for i in range(days):
+            wave = math.sin((i + seed_offset) * 0.27) * vol * 0.85
+            p = max(0.5, p * (1.0 + drift + wave))
+            day_num = i + 1
+            out.append((f"D{day_num:03d}", round(p, 4)))
+        return out

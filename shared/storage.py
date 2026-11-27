@@ -13,6 +13,7 @@ from shared.config import Settings, get_settings
 from shared.schemas import (
     AgentConsultationRecord,
     ApprovalEvent,
+    AssetQuote,
     AuditLogEntry,
     ChiefAgentConfig,
     ChiefSupervisionEvent,
@@ -22,7 +23,9 @@ from shared.schemas import (
     OrderProposal,
     PortfolioSettings,
     Recommendation,
+    TargetAllocationItem,
     TFSAAccountSnapshot,
+    TFSATransaction,
     WatchlistItem,
     utc_now,
 )
@@ -141,6 +144,25 @@ class InvestmentRepository:
                     event_type TEXT NOT NULL,
                     payload_json TEXT NOT NULL,
                     created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS custom_universe (
+                    symbol TEXT PRIMARY KEY,
+                    payload_json TEXT NOT NULL,
+                    added_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS tfsa_ledger (
+                    tx_id TEXT PRIMARY KEY,
+                    tx_type TEXT NOT NULL,
+                    amount_cad REAL NOT NULL,
+                    tx_date TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS equity_snapshots (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    recorded_at TEXT NOT NULL,
+                    total_equity_cad REAL NOT NULL,
+                    benchmark_value REAL NOT NULL
                 );
                 """
             )
@@ -671,3 +693,120 @@ class InvestmentRepository:
                 (limit,),
             ).fetchall()
         return [ChiefSupervisionEvent.model_validate_json(r["payload_json"]) for r in rows]
+
+    # --- Custom Universe, TFSA Ledger, Target Allocations & Equity History ---
+
+    def save_custom_quote(self, quote: AssetQuote) -> AssetQuote:
+        """Persist a user-added ticker into custom_universe."""
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO custom_universe (symbol, payload_json, added_at)
+                VALUES (?, ?, ?)
+                """,
+                (quote.symbol.upper(), quote.model_dump_json(), utc_now().isoformat()),
+            )
+        return quote
+
+    def list_custom_quotes(self) -> list[AssetQuote]:
+        """List all user-added tickers."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT payload_json FROM custom_universe ORDER BY added_at DESC"
+            ).fetchall()
+        return [AssetQuote.model_validate_json(r["payload_json"]) for r in rows]
+
+    def delete_custom_quote(self, symbol: str) -> bool:
+        """Delete a user-added ticker and its cached recommendation."""
+        sym = symbol.strip().upper()
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM custom_universe WHERE symbol = ?", (sym,))
+            conn.execute("DELETE FROM recommendations WHERE symbol = ?", (sym,))
+        return cur.rowcount > 0
+
+    def save_tfsa_tx(self, tx: TFSATransaction) -> TFSATransaction:
+        """Persist a TFSA contribution or withdrawal ledger entry."""
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO tfsa_ledger
+                    (tx_id, tx_type, amount_cad, tx_date, payload_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    tx.tx_id,
+                    tx.tx_type.upper(),
+                    tx.amount_cad,
+                    tx.tx_date,
+                    tx.model_dump_json(),
+                    tx.created_at.isoformat(),
+                ),
+            )
+        return tx
+
+    def list_tfsa_txs(self) -> list[TFSATransaction]:
+        """List TFSA contribution/withdrawal transactions newest first."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT payload_json FROM tfsa_ledger ORDER BY tx_date DESC, created_at DESC"
+            ).fetchall()
+        return [TFSATransaction.model_validate_json(r["payload_json"]) for r in rows]
+
+    def delete_tfsa_tx(self, tx_id: str) -> bool:
+        """Delete a TFSA ledger entry."""
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM tfsa_ledger WHERE tx_id = ?", (tx_id,))
+        return cur.rowcount > 0
+
+    def save_equity_snapshot(self, total_equity_cad: float, benchmark_value: float = 0.0) -> None:
+        """Record an equity curve snapshot (throttled to avoid excessive duplicates)."""
+        now_iso = utc_now().isoformat()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO equity_snapshots (recorded_at, total_equity_cad, benchmark_value)
+                VALUES (?, ?, ?)
+                """,
+                (now_iso, round(total_equity_cad, 2), round(benchmark_value, 2)),
+            )
+
+    def list_equity_snapshots(self, limit: int = 120) -> list[dict[str, Any]]:
+        """Return equity curve history ordered oldest to newest."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT recorded_at, total_equity_cad, benchmark_value FROM equity_snapshots ORDER BY id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        items = [
+            {
+                "recorded_at": r["recorded_at"],
+                "total_equity_cad": float(r["total_equity_cad"]),
+                "benchmark_value": float(r["benchmark_value"]),
+            }
+            for r in reversed(rows)
+        ]
+        return items
+
+    def get_target_allocations(self) -> list[TargetAllocationItem]:
+        """Load target portfolio allocations or return balanced TFSA starter targets."""
+        raw = self.get_runtime_setting("target_allocations")
+        if raw:
+            try:
+                data = json.loads(raw)
+                return [TargetAllocationItem.model_validate(item) for item in data]
+            except Exception:
+                pass
+        return [
+            TargetAllocationItem(symbol="XEQT.TO", target_weight_pct=50.0),
+            TargetAllocationItem(symbol="VFV.TO", target_weight_pct=25.0),
+            TargetAllocationItem(symbol="ZEB.TO", target_weight_pct=15.0),
+            TargetAllocationItem(symbol="CASH.TO", target_weight_pct=10.0),
+        ]
+
+    def save_target_allocations(self, items: list[TargetAllocationItem]) -> list[TargetAllocationItem]:
+        """Persist target portfolio allocations."""
+        self.set_runtime_setting(
+            "target_allocations",
+            json.dumps([i.model_dump(mode="json") for i in items], ensure_ascii=False),
+        )
+        return items

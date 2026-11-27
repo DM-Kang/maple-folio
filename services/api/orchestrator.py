@@ -65,7 +65,7 @@ class InvestmentOrchestrator:
     ) -> None:
         self.settings = settings or get_settings()
         self.repo = repo or InvestmentRepository(settings=self.settings)
-        self.market_provider = MarketDataProvider(self.settings)
+        self.market_provider = MarketDataProvider(self.settings, repo=self.repo)
         self.news_service = NewsDigestService(self.market_provider, self.settings)
         self.scorer = RecommendationEngine(settings=self.settings)
         self.guardrails = TFSAGuardrailEvaluator()

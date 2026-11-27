@@ -15,6 +15,7 @@ from shared.schemas import (
     Sentiment,
     utc_now,
 )
+from services.market_data.provider import CAD_CDR_ALTERNATIVES
 from services.recommender.llm_analyst import LLMAnalyst
 
 
@@ -153,6 +154,8 @@ class RecommendationEngine:
             has_usd_account=portfolio_settings.ws_has_usd_account,
         )
 
+        cad_alt, cad_alt_note = CAD_CDR_ALTERNATIVES.get(quote.symbol, ("", ""))
+
         return Recommendation(
             symbol=quote.symbol,
             name=quote.name,
@@ -175,6 +178,8 @@ class RecommendationEngine:
             estimated_fx_fee_pct=fx_fee_pct,
             us_withholding_tax_applies=us_withholding,
             llm_enriched=llm_enriched,
+            cad_alternative=cad_alt,
+            cad_alternative_note=cad_alt_note,
             data_source=overview.data_source,
             generated_at=utc_now(),
         )

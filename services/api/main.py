@@ -8,13 +8,17 @@ import json
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi import FastAPI, File, HTTPException, Query, Request, Response, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
+from services.analytics.engine import PortfolioAnalyticsEngine
 from services.api.orchestrator import InvestmentOrchestrator, ProposalError
 from services.fund_managers.engine import FundManagerEngine
+from services.notifications.notifier import NotificationService
+from services.ops.backup_and_auth import PinAuthManager, create_backup_zip, restore_backup_zip
 from services.recommender.model_sync import AIModelRegistry
+from services.tfsa_tools.planner import TFSAPlannerService
 from shared.config import Settings, get_settings
 from shared.schemas import (
     AgentExecutionPolicy,
@@ -24,11 +28,14 @@ from shared.schemas import (
     ChiefAgentConfig,
     ChiefSupervisionEvent,
     Currency,
+    CustomTickerRequest,
     FundManagerAgent,
     InstitutionalDeskConfig,
     OrderSide,
     OrderType,
     PortfolioSettings,
+    TargetAllocationItem,
+    TFSATransaction,
     WatchlistItem,
     utc_now,
 )
@@ -129,6 +136,48 @@ class RunCycleRequest(BaseModel):
     agent_id: str | None = None
 
 
+class BacktestRequest(BaseModel):
+    """Portfolio weights and benchmark parameters for backtest / Monte Carlo."""
+
+    weights: dict[str, float] = Field(default_factory=lambda: {"XEQT.TO": 50.0, "VFV.TO": 30.0, "ZEB.TO": 20.0})
+    initial_capital_cad: float = Field(default=10000.0, gt=0.0)
+    benchmark: str = "XEQT.TO"
+    range_str: str = "1y"
+    horizon_days: int = Field(default=252, ge=20, le=756)
+
+
+class RebalanceRequest(BaseModel):
+    """Extra CAD cash to deploy during Passiv-style target rebalancing."""
+
+    extra_cash_cad: float = Field(default=0.0, ge=0.0)
+
+
+class NotificationUpdateRequest(BaseModel):
+    """Encrypted notification channel keys and alert toggles."""
+
+    telegram_bot_token: str = ""
+    telegram_chat_id: str = ""
+    discord_webhook_url: str = ""
+    slack_webhook_url: str = ""
+    notify_on_proposal: bool = True
+    notify_on_suspension: bool = True
+    notify_on_price_alert: bool = True
+    daily_briefing_enabled: bool = True
+
+
+class TelegramCallbackRequest(BaseModel):
+    """Simulated or webhook callback from Telegram inline approval buttons."""
+
+    callback_data: str
+    secret: str = ""
+
+
+class PinRequest(BaseModel):
+    """Dashboard PIN setup or unlock payload."""
+
+    pin: str = ""
+
+
 def create_app(
     settings: Settings | None = None,
     repo: InvestmentRepository | None = None,
@@ -144,6 +193,10 @@ def create_app(
         orchestrator=orchestrator,
         model_registry=ai_registry,
     )
+    analytics = PortfolioAnalyticsEngine(repo=repository, market_provider=orchestrator.market_provider)
+    tfsa_planner = TFSAPlannerService()
+    notifier = NotificationService(repo=repository, settings=app_settings)
+    pin_auth = PinAuthManager(repo=repository, settings=app_settings)
 
     subscribers: set[asyncio.Queue[dict[str, Any]]] = set()
     sync_state: dict[str, str] = {"last_refreshed_at": ""}
@@ -182,6 +235,14 @@ def create_app(
                     chief_cfg = repository.get_chief_config()
                     if chief_cfg.fund_manager_mode_enabled:
                         cycle_res = await asyncio.to_thread(fm_engine.run_cycle)
+                        if cycle_res["supervision_events_count"] > 0 and notifier.get_settings().notify_on_suspension:
+                            for evt in cycle_res["supervision_events"]:
+                                if "SUSPENDED" in str(evt.get("event_type", "")):
+                                    await asyncio.to_thread(
+                                        notifier.send_alert,
+                                        "대장 에이전트 활동 중지 알림",
+                                        f"{evt.get('agent_name')}: {evt.get('reason')}",
+                                    )
                         _broadcast_event(
                             {
                                 "type": "fund_managers_updated",
@@ -192,6 +253,11 @@ def create_app(
                         )
                     else:
                         await asyncio.to_thread(fm_engine.supervise_all_agents)
+
+                    wl = repository.list_watchlist()
+                    if wl:
+                        umap = {q.symbol: q for q in orchestrator.market_provider.list_universe()}
+                        await asyncio.to_thread(notifier.check_watchlist_alerts, wl, umap)
                 except Exception:
                     pass
                 try:
@@ -218,6 +284,20 @@ def create_app(
         description="Market digest, 0~100% TFSA recommendations, guardrails, and human-approved order execution.",
         lifespan=lifespan,
     )
+
+    @app.middleware("http")
+    async def pin_lock_middleware(request: Request, call_next: Any) -> Response:
+        path = request.url.path
+        if (
+            pin_auth.is_enabled()
+            and path.startswith("/api/")
+            and not path.startswith("/api/auth/")
+            and path != "/api/notifications/telegram/callback"
+        ):
+            token = request.cookies.get(pin_auth.COOKIE_NAME) or request.headers.get("X-Maple-Session")
+            if not pin_auth.verify_session_token(token):
+                return JSONResponse(status_code=401, content={"detail": "PIN 잠금이 활성화되어 있습니다. 잠금을 해제하세요."})
+        return await call_next(request)
 
     @app.get("/healthz")
     def healthz() -> dict[str, Any]:
@@ -383,6 +463,13 @@ def create_app(
             )
         except ProposalError as exc:
             raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+        if notifier.get_settings().notify_on_proposal:
+            notifier.send_alert(
+                "새 주문 승인 요청",
+                f"{proposal.symbol} {proposal.side.value} {proposal.quantity:g}주 "
+                f"(예상 ${proposal.estimated_total_cad:,.2f} CAD, 가드레일 {proposal.guardrail.status.value})",
+                proposal_id=proposal.proposal_id,
+            )
         return proposal.model_dump(mode="json")
 
     @app.post("/api/orders/proposals/{proposal_id}/decision")
@@ -615,6 +702,275 @@ def create_app(
             }
         )
         return result
+
+    @app.post("/api/fund-managers/reallocate")
+    def reallocate_fund_manager_capital() -> dict[str, Any]:
+        """Chief CIO reallocates up to 10% free cash from laggards to top-performing PM."""
+        res = fm_engine.reallocate_capital()
+        _broadcast_event({"type": "fund_managers_updated", "updated_at": utc_now().isoformat()})
+        return res
+
+    # --- Market Search, Custom Universe & Economic Calendar ---
+
+    @app.get("/api/market/search")
+    def search_market_tickers(q: str = Query(default="", min_length=1)) -> dict[str, Any]:
+        """Search TSX / US tickers via Yahoo Finance or local fallback."""
+        results = orchestrator.market_provider.search_tickers(q)
+        return {"count": len(results), "items": results}
+
+    @app.post("/api/market/universe")
+    def add_custom_universe_ticker(req: CustomTickerRequest) -> dict[str, Any]:
+        """Add a custom ticker into the TFSA scoring universe and refresh recommendations."""
+        quote = orchestrator.market_provider.add_custom_ticker(
+            symbol=req.symbol,
+            name=req.name,
+            exchange=req.exchange,
+            asset_type=req.asset_type,
+            currency=req.currency,
+            sector=req.sector,
+            dividend_yield_pct=req.dividend_yield_pct,
+            mer_pct=req.mer_pct,
+        )
+        orchestrator.refresh_market_and_recommendations(force_live=False)
+        return quote.model_dump(mode="json")
+
+    @app.delete("/api/market/universe/{symbol}")
+    def delete_custom_universe_ticker(symbol: str) -> dict[str, Any]:
+        """Remove a user-added custom ticker."""
+        deleted = repository.delete_custom_quote(symbol)
+        return {"deleted": deleted, "symbol": symbol.strip().upper()}
+
+    @app.get("/api/market/calendar")
+    def get_market_calendar() -> dict[str, Any]:
+        """Return upcoming macro (BoC, Fed, CPI) and earnings/dividend calendar events."""
+        snap = orchestrator.get_portfolio_snapshot()
+        tracked = [p.symbol for p in snap.positions] + ["NVDA", "RY.TO", "XEI.TO", "CASH.TO"]
+        events = tfsa_planner.get_event_calendar(tracked)
+        return {"count": len(events), "events": [e.model_dump(mode="json") for e in events]}
+
+    # --- Analytics, Backtest & Monte Carlo ---
+
+    @app.get("/api/analytics/portfolio")
+    def get_portfolio_analytics() -> dict[str, Any]:
+        """Return portfolio currency/sector/asset breakdowns and equity curve history."""
+        snap = orchestrator.get_portfolio_snapshot()
+        repository.save_equity_snapshot(snap.total_equity_cad, snap.total_equity_cad)
+        return analytics.get_portfolio_breakdown(snap)
+
+    @app.post("/api/analytics/backtest")
+    def run_backtest(req: BacktestRequest) -> dict[str, Any]:
+        """Run historical portfolio backtest vs benchmark (e.g. XEQT.TO)."""
+        return analytics.run_backtest(
+            weights=req.weights,
+            initial_capital_cad=req.initial_capital_cad,
+            benchmark=req.benchmark,
+            range_str=req.range_str,
+        )
+
+    @app.post("/api/analytics/monte-carlo")
+    def run_monte_carlo(req: BacktestRequest) -> dict[str, Any]:
+        """Run Monte Carlo future wealth distribution simulation."""
+        return analytics.run_monte_carlo(
+            weights=req.weights,
+            initial_capital_cad=req.initial_capital_cad,
+            days=req.horizon_days,
+        )
+
+    # --- TFSA Rebalancer, Dividend/DRIP & Contribution Ledger ---
+
+    @app.get("/api/tfsa/targets")
+    def get_tfsa_targets() -> dict[str, Any]:
+        """Return saved target allocation weights."""
+        items = repository.get_target_allocations()
+        return {"items": [i.model_dump(mode="json") for i in items]}
+
+    @app.put("/api/tfsa/targets")
+    def save_tfsa_targets(items: list[TargetAllocationItem]) -> dict[str, Any]:
+        """Save target allocation weights."""
+        saved = repository.save_target_allocations(items)
+        return {"items": [i.model_dump(mode="json") for i in saved]}
+
+    @app.post("/api/tfsa/rebalance")
+    def preview_tfsa_rebalance(req: RebalanceRequest | None = None) -> dict[str, Any]:
+        """Calculate exact BUY/SELL shares needed to reach target portfolio allocation."""
+        body = req or RebalanceRequest()
+        snap = orchestrator.get_portfolio_snapshot()
+        targets = repository.get_target_allocations()
+        universe_map = {q.symbol: q for q in orchestrator.market_provider.list_universe()}
+        return tfsa_planner.compute_rebalance_plan(
+            snap, targets, universe_map, extra_cash_cad=body.extra_cash_cad
+        )
+
+    @app.post("/api/tfsa/rebalance/propose")
+    def queue_tfsa_rebalance_proposals(req: RebalanceRequest | None = None) -> dict[str, Any]:
+        """Create human-approval order proposals for actionable rebalance trades."""
+        plan = preview_tfsa_rebalance(req)
+        created: list[dict[str, Any]] = []
+        for act in plan["actions"]:
+            if act["side"] in {"BUY", "SELL"} and act["shares"] >= 1.0:
+                try:
+                    prop = orchestrator.create_order_proposal(
+                        symbol=act["symbol"],
+                        side=OrderSide(act["side"]),
+                        quantity=act["shares"],
+                        user_note=f"목표 비중 리밸런싱 ({act['current_pct']}% → {act['target_pct']}%)",
+                    )
+                    created.append(prop.model_dump(mode="json"))
+                except ProposalError:
+                    continue
+        return {"created_count": len(created), "proposals": created}
+
+    @app.get("/api/tfsa/dividends")
+    def get_tfsa_dividends() -> dict[str, Any]:
+        """Return projected annual/monthly TFSA dividends, US 15% withholding drag, and 5yr DRIP."""
+        snap = orchestrator.get_portfolio_snapshot()
+        universe_map = {q.symbol: q for q in orchestrator.market_provider.list_universe()}
+        return tfsa_planner.compute_dividend_projection(snap, universe_map)
+
+    @app.get("/api/tfsa/ledger")
+    def get_tfsa_ledger() -> dict[str, Any]:
+        """List TFSA contribution/withdrawal transactions and CRA room/penalty projections."""
+        txs = repository.list_tfsa_txs()
+        ps = repository.get_portfolio_settings()
+        summary = tfsa_planner.compute_tfsa_room_summary(ps, txs)
+        return {
+            "summary": summary,
+            "transactions": [t.model_dump(mode="json") for t in txs],
+        }
+
+    @app.post("/api/tfsa/ledger")
+    def add_tfsa_ledger_tx(tx: TFSATransaction) -> dict[str, Any]:
+        """Record a TFSA contribution or withdrawal."""
+        tx.tx_type = tx.tx_type.strip().upper()
+        if tx.tx_type not in {"CONTRIBUTION", "WITHDRAWAL"}:
+            raise HTTPException(status_code=400, detail="tx_type must be CONTRIBUTION or WITHDRAWAL")
+        saved = repository.save_tfsa_tx(tx)
+        return saved.model_dump(mode="json")
+
+    @app.delete("/api/tfsa/ledger/{tx_id}")
+    def delete_tfsa_ledger_tx(tx_id: str) -> dict[str, Any]:
+        """Delete a TFSA ledger entry."""
+        return {"deleted": repository.delete_tfsa_tx(tx_id), "tx_id": tx_id}
+
+    # --- Multi-Channel Notifications, Briefing & Remote Telegram Approval ---
+
+    @app.get("/api/notifications/settings")
+    def get_notification_settings() -> dict[str, Any]:
+        """Return sanitized notification channel settings."""
+        return notifier.get_settings().model_dump(mode="json")
+
+    @app.put("/api/notifications/settings")
+    def save_notification_settings(req: NotificationUpdateRequest) -> dict[str, Any]:
+        """Persist encrypted Telegram/Discord/Slack notification settings."""
+        saved = notifier.save_settings(
+            telegram_bot_token=req.telegram_bot_token,
+            telegram_chat_id=req.telegram_chat_id,
+            discord_webhook_url=req.discord_webhook_url,
+            slack_webhook_url=req.slack_webhook_url,
+            notify_on_proposal=req.notify_on_proposal,
+            notify_on_suspension=req.notify_on_suspension,
+            notify_on_price_alert=req.notify_on_price_alert,
+            daily_briefing_enabled=req.daily_briefing_enabled,
+        )
+        return saved.model_dump(mode="json")
+
+    @app.post("/api/notifications/test")
+    def send_test_notification() -> dict[str, Any]:
+        """Send a test alert across configured channels."""
+        return notifier.send_alert(
+            "MapleFolio 연결 테스트",
+            "Telegram/Discord/Slack 알림 연동이 정상 작동 중입니다.",
+        )
+
+    @app.post("/api/notifications/briefing")
+    def generate_and_send_daily_briefing() -> dict[str, Any]:
+        """Build Korean daily briefing and deliver to configured channels."""
+        overview, recs = orchestrator.ensure_seeded_intelligence()
+        snap = orchestrator.get_portfolio_snapshot()
+        fm_state = fm_engine.get_state()
+        briefing = notifier.build_daily_briefing(overview, snap, recs, fm_state)
+        delivery = notifier.send_alert("MapleFolio 데일리 브리핑", briefing)
+        return {"briefing": briefing, "delivery": delivery}
+
+    @app.post("/api/notifications/telegram/callback")
+    def handle_telegram_callback(req: TelegramCallbackRequest) -> dict[str, Any]:
+        """Process Telegram inline button callback (`APPROVE:<id>` or `REJECT:<id>`)."""
+        expected_secret = app_settings.telegram_webhook_secret.strip()
+        if expected_secret and req.secret != expected_secret:
+            raise HTTPException(status_code=403, detail="Invalid Telegram webhook secret")
+        if ":" not in req.callback_data:
+            raise HTTPException(status_code=400, detail="Invalid callback_data format")
+        action, prop_id = req.callback_data.split(":", 1)
+        try:
+            prop = orchestrator.decide_proposal(
+                proposal_id=prop_id.strip(),
+                decision=action.strip().upper(),
+                note="Telegram 원격 승인/반려",
+            )
+        except ProposalError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+        return prop.model_dump(mode="json")
+
+    # --- Ops: SQLite ZIP Backup/Restore & Optional PIN Lock ---
+
+    @app.get("/api/ops/backup")
+    def download_backup_zip() -> Response:
+        """Download a SQLite online backup ZIP (excludes credentials & secrets)."""
+        data = create_backup_zip(repository.db_path)
+        return Response(
+            content=data,
+            media_type="application/zip",
+            headers={"Content-Disposition": "attachment; filename=maple-folio-backup.zip"},
+        )
+
+    @app.post("/api/ops/restore")
+    async def upload_restore_zip(file: UploadFile = File(...)) -> dict[str, Any]:
+        """Validate and restore SQLite database from an uploaded backup ZIP."""
+        raw = await file.read()
+        try:
+            return restore_backup_zip(repository.db_path, raw)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/auth/status")
+    def get_auth_status(request: Request) -> dict[str, Any]:
+        """Return whether PIN lock is enabled and whether the current session is unlocked."""
+        enabled = pin_auth.is_enabled()
+        token = request.cookies.get(pin_auth.COOKIE_NAME) or request.headers.get("X-Maple-Session")
+        return {"pin_enabled": enabled, "unlocked": pin_auth.verify_session_token(token)}
+
+    @app.post("/api/auth/pin")
+    def configure_pin(req: PinRequest, response: Response, request: Request) -> dict[str, Any]:
+        """Set or clear (empty pin) the dashboard PIN lock."""
+        if pin_auth.is_enabled():
+            token = request.cookies.get(pin_auth.COOKIE_NAME) or request.headers.get("X-Maple-Session")
+            if not pin_auth.verify_session_token(token):
+                raise HTTPException(status_code=401, detail="먼저 현재 PIN으로 잠금을 해제하세요.")
+        try:
+            enabled = pin_auth.set_pin(req.pin)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if enabled:
+            tok = pin_auth.create_session_token()
+            response.set_cookie(pin_auth.COOKIE_NAME, tok, httponly=True, samesite="lax")
+        else:
+            response.delete_cookie(pin_auth.COOKIE_NAME)
+        return {"pin_enabled": enabled}
+
+    @app.post("/api/auth/unlock")
+    def unlock_dashboard(req: PinRequest, response: Response) -> dict[str, Any]:
+        """Verify PIN and issue an HMAC-signed session cookie."""
+        if not pin_auth.verify_pin(req.pin):
+            raise HTTPException(status_code=401, detail="PIN이 올바르지 않습니다.")
+        tok = pin_auth.create_session_token()
+        response.set_cookie(pin_auth.COOKIE_NAME, tok, httponly=True, samesite="lax")
+        return {"unlocked": True, "session_token": tok}
+
+    @app.post("/api/auth/logout")
+    def lock_dashboard(response: Response) -> dict[str, Any]:
+        """Clear session cookie to lock the dashboard."""
+        response.delete_cookie(pin_auth.COOKIE_NAME)
+        return {"unlocked": False}
 
     return app
 
