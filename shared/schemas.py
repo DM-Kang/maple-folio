@@ -618,3 +618,126 @@ class EconomicEvent(BaseModel):
     related_symbols: list[str] = Field(default_factory=list)
     impact: str = "MEDIUM"
     note: str = ""
+
+
+# === Fund Manager Paper Testing & Adaptive Learning ===
+
+
+class PaperTestModeType(str, Enum):
+    FORWARD_LIVE = "FORWARD_LIVE"
+    HISTORICAL_REPLAY = "HISTORICAL_REPLAY"
+
+
+class PaperTestStatus(str, Enum):
+    RUNNING = "RUNNING"
+    COMPLETED = "COMPLETED"
+
+
+class PaperTradeRecord(BaseModel):
+    """Simulated trade executed inside a sandboxed paper test session."""
+
+    trade_id: str = Field(default_factory=lambda: f"pt_{uuid4().hex[:10]}")
+    timestamp: datetime = Field(default_factory=utc_now)
+    sim_label: str = ""
+    agent_id: str
+    agent_name: str
+    personality: str
+    symbol: str
+    side: OrderSide
+    quantity: float
+    price: float
+    currency: Currency = Currency.CAD
+    value_cad: float = 0.0
+    realized_pnl_cad: float = 0.0
+    holding_days: int = 0
+    market_phase: str = "NEUTRAL"
+    rationale: str = ""
+
+
+class PaperEquityPoint(BaseModel):
+    """Single equity vs benchmark snapshot along a paper test timeline."""
+
+    label: str
+    equity_cad: float
+    benchmark_cad: float
+    phase: str = "NEUTRAL"
+
+
+class PaperAgentSummary(BaseModel):
+    """End-of-test performance summary for one subordinate PM agent."""
+
+    agent_id: str
+    agent_name: str
+    personality: str
+    allocated_cad: float
+    final_equity_cad: float
+    return_pct: float
+    max_drawdown_pct: float
+    trades_count: int
+    win_rate_pct: float
+    realized_pnl_cad: float
+    grade: str
+
+
+class PaperTestReport(BaseModel):
+    """Comprehensive post-test evaluation report and Go-Live readiness verdict."""
+
+    session_id: str
+    mode: PaperTestModeType
+    benchmark_symbol: str
+    started_at: datetime
+    ended_at: datetime
+    initial_capital_cad: float
+    final_equity_cad: float
+    total_return_pct: float
+    benchmark_return_pct: float
+    alpha_pct: float
+    max_drawdown_pct: float
+    sharpe_ratio: float
+    win_rate_pct: float
+    total_trades: int
+    avg_holding_days: float
+    cra_compliant: bool
+    cra_note: str
+    readiness_verdict: str
+    readiness_score: float = Field(ge=0.0, le=100.0)
+    agent_summaries: list[PaperAgentSummary] = Field(default_factory=list)
+    learned_lessons: list[str] = Field(default_factory=list)
+    recommendations: list[str] = Field(default_factory=list)
+    markdown_report: str = ""
+
+
+class PaperTestSession(BaseModel):
+    """Sandboxed Fund Manager Paper Trading session (live forward or historical replay)."""
+
+    session_id: str = Field(default_factory=lambda: f"paper_{uuid4().hex[:10]}")
+    name: str = "펀드매니저 모의투자 테스트"
+    mode: PaperTestModeType = PaperTestModeType.FORWARD_LIVE
+    status: PaperTestStatus = PaperTestStatus.RUNNING
+    benchmark_symbol: str = "XEQT.TO"
+    benchmark_start_price: float = 0.0
+    initial_capital_cad: float = Field(default=10000.0, gt=0.0)
+    current_equity_cad: float = 10000.0
+    peak_equity_cad: float = 10000.0
+    max_drawdown_pct: float = 0.0
+    cycles_run: int = 0
+    started_at: datetime = Field(default_factory=utc_now)
+    ended_at: datetime | None = None
+    paper_agents: list[FundManagerAgent] = Field(default_factory=list)
+    trades: list[PaperTradeRecord] = Field(default_factory=list)
+    equity_curve: list[PaperEquityPoint] = Field(default_factory=list)
+    report: PaperTestReport | None = None
+
+
+class AgentLearningMemory(BaseModel):
+    """Persistent adaptive learning state accumulated from paper test sessions."""
+
+    enabled: bool = True
+    sessions_learned: int = 0
+    total_trades_analyzed: int = 0
+    symbol_stats: dict[str, dict[str, float]] = Field(default_factory=dict)
+    personality_stats: dict[str, dict[str, float]] = Field(default_factory=dict)
+    phase_stats: dict[str, dict[str, float]] = Field(default_factory=dict)
+    symbol_score_adjustments: dict[str, float] = Field(default_factory=dict)
+    lessons: list[str] = Field(default_factory=list)
+    updated_at: datetime = Field(default_factory=utc_now)

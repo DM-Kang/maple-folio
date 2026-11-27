@@ -1,0 +1,1040 @@
+"""Sandboxed Fund Manager Paper Trading Lab with historical replay, live forward testing, adaptive learning, and reports."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+import json
+import math
+from typing import Any
+
+from services.api.orchestrator import InvestmentOrchestrator
+from services.fund_managers.engine import FundManagerEngine
+from services.market_data.cycle import evaluate_market_cycle
+from shared.schemas import (
+    AgentExecutionPolicy,
+    AgentLearningMemory,
+    AgentPosition,
+    AgentStatus,
+    AssetQuote,
+    AssetType,
+    AuditLogEntry,
+    ChiefDecision,
+    Currency,
+    DeskVerdict,
+    FundManagerAgent,
+    MarketCyclePhase,
+    MarketIndex,
+    MarketOverview,
+    MarketRegime,
+    NewsItem,
+    OrderSide,
+    PaperAgentSummary,
+    PaperEquityPoint,
+    PaperTestModeType,
+    PaperTestReport,
+    PaperTestSession,
+    PaperTestStatus,
+    PaperTradeRecord,
+    Recommendation,
+    SectorTrend,
+    Sentiment,
+    utc_now,
+)
+from shared.storage import InvestmentRepository
+
+_ACTIVE_KEY = "fm_paper_active_session"
+_HISTORY_KEY = "fm_paper_history"
+_LEARNING_KEY = "fm_learning_memory"
+
+
+class PaperTradingLab:
+    """Runs sandboxed live-forward and historical-replay PM tests, learns patterns, and builds reports."""
+
+    def __init__(
+        self,
+        repo: InvestmentRepository,
+        orchestrator: InvestmentOrchestrator,
+        fm_engine: FundManagerEngine,
+    ) -> None:
+        self.repo = repo
+        self.orchestrator = orchestrator
+        self.fm_engine = fm_engine
+
+    # === Persistence Helpers ===
+
+    def get_learning_memory(self) -> AgentLearningMemory:
+        raw = self.repo.get_runtime_setting(_LEARNING_KEY)
+        if not raw:
+            return AgentLearningMemory()
+        try:
+            return AgentLearningMemory.model_validate_json(raw)
+        except Exception:
+            return AgentLearningMemory()
+
+    def save_learning_memory(self, mem: AgentLearningMemory) -> AgentLearningMemory:
+        mem.updated_at = utc_now()
+        self.repo.set_runtime_setting(_LEARNING_KEY, mem.model_dump_json())
+        return mem
+
+    def set_learning_enabled(self, enabled: bool) -> AgentLearningMemory:
+        mem = self.get_learning_memory()
+        mem.enabled = enabled
+        return self.save_learning_memory(mem)
+
+    def reset_learning_memory(self) -> AgentLearningMemory:
+        fresh = AgentLearningMemory()
+        return self.save_learning_memory(fresh)
+
+    def get_active_session(self) -> PaperTestSession | None:
+        raw = self.repo.get_runtime_setting(_ACTIVE_KEY)
+        if not raw:
+            return None
+        try:
+            return PaperTestSession.model_validate_json(raw)
+        except Exception:
+            return None
+
+    def _save_active_session(self, session: PaperTestSession | None) -> None:
+        if session is None:
+            self.repo.set_runtime_setting(_ACTIVE_KEY, "")
+        else:
+            self.repo.set_runtime_setting(_ACTIVE_KEY, session.model_dump_json())
+
+    def list_history(self) -> list[PaperTestSession]:
+        raw = self.repo.get_runtime_setting(_HISTORY_KEY)
+        if not raw:
+            return []
+        try:
+            arr = json.loads(raw)
+            return [PaperTestSession.model_validate(item) for item in arr]
+        except Exception:
+            return []
+
+    def _archive_session(self, session: PaperTestSession) -> None:
+        hist = self.list_history()
+        hist = [s for s in hist if s.session_id != session.session_id]
+        hist.insert(0, session)
+        hist = hist[:20]
+        self.repo.set_runtime_setting(
+            _HISTORY_KEY,
+            json.dumps([s.model_dump(mode="json") for s in hist]),
+        )
+
+    def get_session_by_id(self, session_id: str) -> PaperTestSession | None:
+        active = self.get_active_session()
+        if active and active.session_id == session_id:
+            return active
+        return next((s for s in self.list_history() if s.session_id == session_id), None)
+
+    def get_overview_state(self) -> dict[str, Any]:
+        active = self.get_active_session()
+        history = self.list_history()
+        learning = self.get_learning_memory()
+        return {
+            "active_session": active.model_dump(mode="json") if active else None,
+            "history": [s.model_dump(mode="json") for s in history],
+            "learning_memory": learning.model_dump(mode="json"),
+        }
+
+    # === Team Cloning & Virtual Execution Helpers ===
+
+    def _clone_team_for_paper(self, initial_capital_cad: float) -> list[FundManagerAgent]:
+        real_agents = self.fm_engine.ensure_default_team()
+        active = [a for a in real_agents if a.status == AgentStatus.ACTIVE] or real_agents
+        usd_cad = self.orchestrator.market_provider.get_usd_cad_rate()
+        weights = [
+            max(
+                100.0,
+                self.fm_engine._quote_price_in_currency(
+                    ag.allocated_budget, ag.budget_currency, Currency.CAD, usd_cad
+                ),
+            )
+            for ag in active
+        ]
+        total_w = sum(weights) or 1.0
+        clones: list[FundManagerAgent] = []
+        allocated_sum = 0.0
+        for idx, ag in enumerate(active):
+            if idx == len(active) - 1:
+                alloc = round(max(100.0, initial_capital_cad - allocated_sum), 2)
+            else:
+                alloc = round(initial_capital_cad * (weights[idx] / total_w), 2)
+                allocated_sum += alloc
+            clones.append(
+                FundManagerAgent(
+                    agent_id=ag.agent_id,
+                    name=ag.name,
+                    personality=ag.personality,
+                    status=AgentStatus.ACTIVE,
+                    ai_provider=ag.ai_provider,
+                    ai_model=ag.ai_model,
+                    budget_currency=Currency.CAD,
+                    allocated_budget=alloc,
+                    cash_balance=alloc,
+                    total_value=alloc,
+                    peak_value=alloc,
+                    max_drawdown_pct=ag.max_drawdown_pct,
+                    max_single_trade_pct=ag.max_single_trade_pct,
+                    max_daily_trades=ag.max_daily_trades,
+                    min_recommendation_score=ag.min_recommendation_score,
+                    allowed_asset_types=list(ag.allowed_asset_types),
+                    allowed_currencies=list(ag.allowed_currencies),
+                    execution_policy=AgentExecutionPolicy.PAPER_AUTONOMOUS,
+                    custom_instructions=ag.custom_instructions,
+                )
+            )
+        return clones
+
+    def _compute_paper_firm_metrics(self, agents: list[FundManagerAgent], usd_cad_rate: float) -> dict[str, Any]:
+        total_alloc = sum(ag.allocated_budget for ag in agents)
+        total_eq = sum(ag.total_value for ag in agents)
+        trades_today = sum(ag.trades_today for ag in agents)
+        symbol_val_cad: dict[str, float] = {}
+        for ag in agents:
+            for pos in ag.positions:
+                v_cad = self.fm_engine._quote_price_in_currency(
+                    pos.market_value, pos.currency, Currency.CAD, usd_cad_rate
+                )
+                symbol_val_cad[pos.symbol] = symbol_val_cad.get(pos.symbol, 0.0) + v_cad
+        exposure_pct = (
+            {sym: round((v / total_eq) * 100.0, 2) for sym, v in symbol_val_cad.items()}
+            if total_eq > 0
+            else {}
+        )
+        top_symbol = max(exposure_pct, key=lambda k: exposure_pct[k]) if exposure_pct else ""
+        return {
+            "total_allocated_cad": round(total_alloc, 2),
+            "total_equity_cad": round(total_eq, 2),
+            "firm_return_pct": round(((total_eq - total_alloc) / total_alloc) * 100.0, 2) if total_alloc > 0 else 0.0,
+            "firm_trades_today": trades_today,
+            "firm_trades_30d": trades_today,
+            "symbol_exposure_pct": exposure_pct,
+            "symbol_values_cad": {k: round(v, 2) for k, v in symbol_val_cad.items()},
+            "top_symbol": top_symbol,
+            "top_symbol_pct": exposure_pct.get(top_symbol, 0.0),
+        }
+
+    def _recalc_agent_equity(
+        self,
+        agent: FundManagerAgent,
+        price_map: dict[str, float],
+        usd_cad_rate: float,
+    ) -> None:
+        pos_val_cad = 0.0
+        unrealized_cad = 0.0
+        for pos in agent.positions:
+            if pos.symbol in price_map:
+                pos.market_price = round(price_map[pos.symbol], 4)
+            pos.peak_price = round(max(pos.peak_price or 0.0, pos.avg_cost, pos.market_price), 4)
+            pos.market_value = round(pos.quantity * pos.market_price, 2)
+            pos.unrealized_pnl = round((pos.market_price - pos.avg_cost) * pos.quantity, 2)
+            pos_val_cad += self.fm_engine._quote_price_in_currency(
+                pos.market_value, pos.currency, agent.budget_currency, usd_cad_rate
+            )
+            unrealized_cad += self.fm_engine._quote_price_in_currency(
+                pos.unrealized_pnl, pos.currency, agent.budget_currency, usd_cad_rate
+            )
+        agent.unrealized_pnl = round(unrealized_cad, 2)
+        agent.total_value = round(agent.cash_balance + pos_val_cad, 2)
+        agent.peak_value = round(max(agent.peak_value, agent.total_value, agent.allocated_budget), 2)
+        agent.return_pct = (
+            round(((agent.total_value - agent.allocated_budget) / agent.allocated_budget) * 100.0, 2)
+            if agent.allocated_budget > 0
+            else 0.0
+        )
+        agent.drawdown_pct = (
+            round(max(0.0, (agent.peak_value - agent.total_value) / agent.peak_value * 100.0), 2)
+            if agent.peak_value > 0
+            else 0.0
+        )
+
+    def _execute_virtual_trade(
+        self,
+        session: PaperTestSession,
+        agent: FundManagerAgent,
+        symbol: str,
+        name: str,
+        asset_type: AssetType,
+        currency: Currency,
+        side: OrderSide,
+        qty: float,
+        price: float,
+        usd_cad_rate: float,
+        market_phase: str,
+        rationale: str,
+        sim_dt: datetime,
+        sim_label: str,
+    ) -> PaperTradeRecord:
+        value_cad = round(
+            self.fm_engine._quote_price_in_currency(qty * price, currency, Currency.CAD, usd_cad_rate),
+            2,
+        )
+        realized_pnl_cad = 0.0
+        holding_days = 0
+
+        if side == OrderSide.BUY:
+            agent.cash_balance = round(max(0.0, agent.cash_balance - value_cad), 2)
+            existing = next((p for p in agent.positions if p.symbol == symbol), None)
+            if existing:
+                tot = existing.quantity + qty
+                existing.avg_cost = round(((existing.quantity * existing.avg_cost) + (qty * price)) / tot, 4)
+                existing.quantity = round(tot, 4)
+                existing.market_price = price
+                existing.peak_price = round(max(existing.peak_price or 0.0, price), 4)
+                existing.market_value = round(existing.quantity * price, 2)
+            else:
+                agent.positions.append(
+                    AgentPosition(
+                        symbol=symbol,
+                        name=name,
+                        asset_type=asset_type,
+                        currency=currency,
+                        quantity=qty,
+                        avg_cost=price,
+                        market_price=price,
+                        market_value=round(qty * price, 2),
+                        peak_price=price,
+                        acquired_at=sim_dt,
+                    )
+                )
+        else:
+            existing = next((p for p in agent.positions if p.symbol == symbol), None)
+            if existing:
+                holding_days = max(
+                    0,
+                    (sim_dt.replace(tzinfo=None) - existing.acquired_at.replace(tzinfo=None)).days,
+                )
+                realized_native = (price - existing.avg_cost) * qty
+                realized_pnl_cad = round(
+                    self.fm_engine._quote_price_in_currency(realized_native, currency, Currency.CAD, usd_cad_rate),
+                    2,
+                )
+                agent.realized_pnl = round(agent.realized_pnl + realized_pnl_cad, 2)
+                rem = round(existing.quantity - qty, 4)
+                if rem <= 0:
+                    agent.positions = [p for p in agent.positions if p.symbol != symbol]
+                else:
+                    existing.quantity = rem
+                    existing.market_price = price
+                    existing.market_value = round(rem * price, 2)
+            agent.cash_balance = round(agent.cash_balance + value_cad, 2)
+
+        agent.trades_today += 1
+        agent.last_action_at = sim_dt
+        rec = PaperTradeRecord(
+            timestamp=sim_dt,
+            sim_label=sim_label,
+            agent_id=agent.agent_id,
+            agent_name=agent.name,
+            personality=agent.personality.value,
+            symbol=symbol,
+            side=side,
+            quantity=qty,
+            price=round(price, 4),
+            currency=currency,
+            value_cad=value_cad,
+            realized_pnl_cad=realized_pnl_cad,
+            holding_days=holding_days,
+            market_phase=market_phase,
+            rationale=rationale,
+        )
+        session.trades.append(rec)
+        return rec
+
+    # === Live Forward Paper Test ===
+
+    def start_session(
+        self,
+        name: str = "실시간 모의투자 테스트",
+        initial_capital_cad: float = 10000.0,
+        benchmark_symbol: str = "XEQT.TO",
+    ) -> PaperTestSession:
+        overview, _ = self.orchestrator.ensure_seeded_intelligence()
+        bench_sym = benchmark_symbol.strip().upper() or "XEQT.TO"
+        bench_q = self.orchestrator.market_provider.get_quote(bench_sym)
+        bench_price = bench_q.price if bench_q else 34.25
+        clones = self._clone_team_for_paper(initial_capital_cad)
+
+        session = PaperTestSession(
+            name=name.strip() or "실시간 모의투자 테스트",
+            mode=PaperTestModeType.FORWARD_LIVE,
+            status=PaperTestStatus.RUNNING,
+            benchmark_symbol=bench_sym,
+            benchmark_start_price=bench_price,
+            initial_capital_cad=round(initial_capital_cad, 2),
+            current_equity_cad=round(initial_capital_cad, 2),
+            peak_equity_cad=round(initial_capital_cad, 2),
+            paper_agents=clones,
+            equity_curve=[
+                PaperEquityPoint(
+                    label="시작",
+                    equity_cad=round(initial_capital_cad, 2),
+                    benchmark_cad=round(initial_capital_cad, 2),
+                    phase=overview.cycle_signal.phase.value,
+                )
+            ],
+        )
+        self._save_active_session(session)
+        return session
+
+    def step_forward_session(self) -> PaperTestSession | None:
+        session = self.get_active_session()
+        if session is None or session.status != PaperTestStatus.RUNNING:
+            return None
+
+        overview, recs = self.orchestrator.ensure_seeded_intelligence()
+        usd_cad = overview.usd_cad_rate
+        chief = self.repo.get_chief_config()
+        desk = self.repo.get_desk_config()
+        quotes = self.orchestrator.market_provider.list_universe()
+        price_map = {q.symbol: q.price for q in quotes}
+        today = utc_now().date()
+        phase = overview.cycle_signal.phase.value
+
+        for ag in session.paper_agents:
+            ag.trades_today = 0
+            self._recalc_agent_equity(ag, price_map, usd_cad)
+
+        for ag in session.paper_agents:
+            if ag.status != AgentStatus.ACTIVE:
+                continue
+            proposal = self.fm_engine.decide_for_agent(ag, overview, recs, usd_cad)
+            if proposal is None:
+                continue
+
+            # Ensure sandboxed same-day opposite-trade isolation against paper session trades
+            if desk.cra_anti_daytrading_enabled and desk.block_same_day_roundtrip:
+                opp = any(
+                    t.symbol == proposal["symbol"]
+                    and t.side != proposal["side"]
+                    and t.timestamp.date() == today
+                    for t in session.trades
+                )
+                if opp:
+                    continue
+
+            firm_metrics = self._compute_paper_firm_metrics(session.paper_agents, usd_cad)
+            rec = proposal.get("rec")
+            decision, _ = self.fm_engine.chief_consult(ag, chief, proposal, overview)
+            risk_v, _ = self.fm_engine.risk_manager_review(
+                desk, ag, proposal, firm_metrics, usd_cad, rec, overview
+            )
+            comp_v, _ = self.fm_engine.compliance_officer_review(desk, ag, proposal, firm_metrics, rec)
+            if decision == ChiefDecision.APPROVED and risk_v != DeskVerdict.VETO and comp_v != DeskVerdict.VETO:
+                self._execute_virtual_trade(
+                    session=session,
+                    agent=ag,
+                    symbol=proposal["symbol"],
+                    name=proposal["name"],
+                    asset_type=proposal["asset_type"],
+                    currency=proposal["currency"],
+                    side=proposal["side"],
+                    qty=proposal["quantity"],
+                    price=proposal["estimated_price"],
+                    usd_cad_rate=usd_cad,
+                    market_phase=phase,
+                    rationale=proposal["rationale"],
+                    sim_dt=utc_now(),
+                    sim_label=f"Cycle #{session.cycles_run + 1}",
+                )
+                self._recalc_agent_equity(ag, price_map, usd_cad)
+
+        total_eq = round(sum(a.total_value for a in session.paper_agents), 2)
+        session.current_equity_cad = total_eq
+        session.peak_equity_cad = round(max(session.peak_equity_cad, total_eq), 2)
+        dd = (
+            round(max(0.0, (session.peak_equity_cad - total_eq) / session.peak_equity_cad * 100.0), 2)
+            if session.peak_equity_cad > 0
+            else 0.0
+        )
+        session.max_drawdown_pct = round(max(session.max_drawdown_pct, dd), 2)
+        session.cycles_run += 1
+
+        bench_q = self.orchestrator.market_provider.get_quote(session.benchmark_symbol)
+        bench_now = bench_q.price if bench_q else session.benchmark_start_price
+        bench_eq = (
+            round(session.initial_capital_cad * (bench_now / max(session.benchmark_start_price, 0.01)), 2)
+            if session.benchmark_start_price > 0
+            else session.initial_capital_cad
+        )
+        session.equity_curve.append(
+            PaperEquityPoint(
+                label=f"C{session.cycles_run}",
+                equity_cad=total_eq,
+                benchmark_cad=bench_eq,
+                phase=phase,
+            )
+        )
+        if len(session.equity_curve) > 60:
+            session.equity_curve = session.equity_curve[-60:]
+
+        self._save_active_session(session)
+        return session
+
+    def finish_session(self, apply_learning: bool = True) -> dict[str, Any]:
+        session = self.get_active_session()
+        if session is None:
+            raise ValueError("진행 중인 모의투자 테스트 세션이 없습니다.")
+
+        usd_cad = self.orchestrator.market_provider.get_usd_cad_rate()
+        quotes = self.orchestrator.market_provider.list_universe()
+        price_map = {q.symbol: q.price for q in quotes}
+        for ag in session.paper_agents:
+            self._recalc_agent_equity(ag, price_map, usd_cad)
+
+        total_eq = round(sum(a.total_value for a in session.paper_agents), 2)
+        session.current_equity_cad = total_eq
+        session.ended_at = utc_now()
+        session.status = PaperTestStatus.COMPLETED
+
+        learned_mem, new_lessons = (
+            self.learn_from_session(session) if apply_learning else (self.get_learning_memory(), [])
+        )
+        session.report = self._build_report(session, new_lessons)
+        self._archive_session(session)
+        self._save_active_session(None)
+
+        self.repo.append_audit_log(
+            AuditLogEntry(
+                event_type="PAPER_TEST_COMPLETED",
+                summary=(
+                    f"모의투자 종료 ({session.mode.value}): 수익률 {session.report.total_return_pct:+.2f}%, "
+                    f"적합도 {session.report.readiness_verdict} ({session.report.readiness_score:.0f}점)"
+                ),
+            )
+        )
+        return {
+            "session": session.model_dump(mode="json"),
+            "report": session.report.model_dump(mode="json"),
+            "learning_memory": learned_mem.model_dump(mode="json"),
+        }
+
+    # === Fast Historical Replay Simulation ===
+
+    def run_historical_replay(
+        self,
+        name: str = "과거 데이터 고속 모의투자 검증",
+        initial_capital_cad: float = 10000.0,
+        days: int = 60,
+        benchmark_symbol: str = "XEQT.TO",
+        apply_learning: bool = True,
+    ) -> dict[str, Any]:
+        quotes = self.orchestrator.market_provider.list_universe()
+        tradable = [q for q in quotes if q.tfsa_eligible and q.wealthsimple_tradable]
+        if not tradable:
+            tradable = quotes
+        quote_map = {q.symbol: q for q in tradable}
+
+        bench_sym = benchmark_symbol.strip().upper() or "XEQT.TO"
+        symbols = list({q.symbol for q in tradable[:12]} | {bench_sym, "CASH.TO"})
+        range_str = "2y" if days > 220 else ("1y" if days > 100 else "6mo")
+        history_map: dict[str, list[tuple[str, float]]] = {}
+        for sym in symbols:
+            if sym in quote_map or sym == bench_sym:
+                history_map[sym] = self.orchestrator.market_provider.fetch_history_closes(sym, range_str=range_str)
+
+        min_len = min((len(s) for s in history_map.values() if s), default=0)
+        n_days = min(max(days, 5), max(min_len, 5))
+        if min_len < 5:
+            # Minimal fallback curve if history completely empty
+            bench_series = [("D01", 34.0), ("D02", 34.1), ("D03", 34.25), ("D04", 34.4), ("D05", 34.6)]
+            n_days = len(bench_series)
+            dates = [d for d, _ in bench_series]
+            aligned = {sym: [q.price for _ in range(n_days)] for sym, q in quote_map.items()}
+            aligned[bench_sym] = [p for _, p in bench_series]
+        else:
+            bench_slice = history_map[bench_sym][-n_days:]
+            dates = [pt[0] for pt in bench_slice]
+            aligned = {
+                sym: [pt[1] for pt in pts[-n_days:]]
+                for sym, pts in history_map.items()
+                if len(pts) >= n_days
+            }
+
+        clones = self._clone_team_for_paper(initial_capital_cad)
+        usd_cad = self.orchestrator.market_provider.get_usd_cad_rate()
+        desk = self.repo.get_desk_config()
+        ps = self.repo.get_portfolio_settings()
+        start_dt = utc_now() - timedelta(days=n_days)
+        bench_start = aligned[bench_sym][0] if aligned.get(bench_sym) else 34.0
+
+        session = PaperTestSession(
+            name=name.strip() or f"{n_days}일 고속 검증",
+            mode=PaperTestModeType.HISTORICAL_REPLAY,
+            status=PaperTestStatus.RUNNING,
+            benchmark_symbol=bench_sym,
+            benchmark_start_price=bench_start,
+            initial_capital_cad=round(initial_capital_cad, 2),
+            current_equity_cad=round(initial_capital_cad, 2),
+            peak_equity_cad=round(initial_capital_cad, 2),
+            started_at=start_dt,
+            paper_agents=clones,
+        )
+
+        raw_curve: list[PaperEquityPoint] = []
+        recent_trade_days: list[int] = []
+
+        for idx in range(n_days):
+            sim_dt = start_dt + timedelta(days=idx)
+            date_lbl = dates[idx]
+            day_prices = {sym: series[idx] for sym, series in aligned.items()}
+
+            # Synthetic rolling 1D / 20D benchmark return to evaluate daily 5-stage MarketCyclePhase
+            b_now = day_prices.get(bench_sym, bench_start)
+            b_prev = aligned[bench_sym][idx - 1] if idx > 0 and aligned.get(bench_sym) else b_now
+            b_20 = aligned[bench_sym][max(0, idx - 20)] if aligned.get(bench_sym) else b_now
+            chg_1d = ((b_now - b_prev) / max(b_prev, 0.01)) * 100.0
+            chg_20d = ((b_now - b_20) / max(b_20, 0.01)) * 100.0
+            est_vix = max(11.0, min(42.0, 15.5 - chg_1d * 2.4 - min(0.0, chg_20d) * 0.9))
+
+            syn_indices = [
+                MarketIndex(symbol="^GSPC", name="Index Proxy", value=b_now, change_pct=round(chg_1d, 2), currency="CAD"),
+                MarketIndex(symbol="^VIX", name="Vol Proxy", value=round(est_vix, 2), change_pct=round(-chg_1d * 2.0, 2), currency="PTS"),
+            ]
+            syn_sectors = [
+                SectorTrend(
+                    sector="Broad Equity",
+                    change_pct=round(chg_1d, 2),
+                    sentiment=Sentiment.BULLISH if chg_1d > 0 else Sentiment.BEARISH if chg_1d < -0.5 else Sentiment.NEUTRAL,
+                    driver="Replay",
+                )
+            ]
+            syn_news = [
+                NewsItem(
+                    title="Replay pulse",
+                    source="Replay",
+                    sentiment=Sentiment.BEARISH if chg_1d <= -1.5 else Sentiment.BULLISH if chg_1d >= 0.6 else Sentiment.NEUTRAL,
+                    summary="Replay",
+                )
+            ]
+            day_quotes: list[AssetQuote] = []
+            for sym, q in quote_map.items():
+                if sym not in day_prices:
+                    continue
+                p_now = day_prices[sym]
+                p_prev = aligned[sym][idx - 1] if idx > 0 else p_now
+                p_20 = aligned[sym][max(0, idx - 20)]
+                r1 = ((p_now - p_prev) / max(p_prev, 0.01)) * 100.0
+                r3m = ((p_now - p_20) / max(p_20, 0.01)) * 150.0  # annualized swing proxy
+                day_quotes.append(
+                    q.model_copy(
+                        update={
+                            "price": p_now,
+                            "change_pct_1d": round(r1, 2),
+                            "change_pct_3m": round(max(-35.0, min(45.0, r3m)), 2),
+                            "week52_low": min(q.week52_low, p_now * 0.92),
+                            "week52_high": max(q.week52_high, p_now * 1.02),
+                        }
+                    )
+                )
+
+            sig = evaluate_market_cycle(syn_indices, syn_sectors, syn_news, day_quotes)
+            overview = MarketOverview(
+                regime=MarketRegime.RISK_OFF if sig.phase in {MarketCyclePhase.CRASH, MarketCyclePhase.DEFENSIVE} else MarketRegime.RISK_ON if sig.phase == MarketCyclePhase.BREAKOUT else MarketRegime.NEUTRAL,
+                cycle_signal=sig,
+                macro_summary="Historical Replay",
+                usd_cad_rate=usd_cad,
+                indices=syn_indices,
+                sector_trends=syn_sectors,
+                news=syn_news,
+            )
+            recs = self.orchestrator.scorer.score_universe(day_quotes, overview, ps)
+            rec_map = {r.symbol: r for r in recs}
+
+            for ag in session.paper_agents:
+                ag.trades_today = 0
+                self._recalc_agent_equity(ag, day_prices, usd_cad)
+
+            # Evaluate risk / CRA-compliant trading (risk sells any day; planned buys every 5 days)
+            trades_30d = sum(1 for d in recent_trade_days if (idx - d) <= 30)
+            for ag in session.paper_agents:
+                if trades_30d >= desk.max_firm_trades_per_30d or ag.trades_today >= ag.max_daily_trades:
+                    break
+                # 1. Check SELL triggers on held positions
+                sold = False
+                for pos in list(ag.positions):
+                    rec = rec_map.get(pos.symbol)
+                    pnl_pct = ((pos.market_price - pos.avg_cost) / pos.avg_cost * 100.0) if pos.avg_cost > 0 else 0.0
+                    held_days = max(0, (sim_dt.replace(tzinfo=None) - pos.acquired_at.replace(tzinfo=None)).days)
+                    stop_hit = pnl_pct <= -max(6.0, ag.max_drawdown_pct * 0.8)
+                    crash_hit = desk.crash_guard_enabled and sig.crash_risk_score >= desk.crash_liquidation_threshold and pos.symbol != "CASH.TO"
+                    trail_hit = (
+                        sig.phase == MarketCyclePhase.BREAKOUT
+                        and pos.peak_price > pos.avg_cost * 1.05
+                        and pos.market_price <= pos.peak_price * (1.0 - desk.trailing_stop_pct / 100.0)
+                    )
+                    profit_hit = sig.phase != MarketCyclePhase.BREAKOUT and pnl_pct >= 18.0 and ag.personality.value != "AGGRESSIVE"
+
+                    should_sell = stop_hit or crash_hit or trail_hit or profit_hit
+                    is_emerg = stop_hit or crash_hit
+                    if should_sell and pos.quantity >= 1.0:
+                        if desk.cra_anti_daytrading_enabled and not is_emerg and held_days < desk.min_holding_days:
+                            continue
+                        ratio = 0.75 if crash_hit else 0.5
+                        sell_qty = min(pos.quantity, max(1.0, float(math.floor(pos.quantity * ratio))))
+                        reason = "폭락 CRASH 현금화" if crash_hit else "손절 리스크 관리" if stop_hit else "트레일링 스탑" if trail_hit else "목표수익 실현"
+                        self._execute_virtual_trade(
+                            session=session,
+                            agent=ag,
+                            symbol=pos.symbol,
+                            name=pos.name,
+                            asset_type=pos.asset_type,
+                            currency=pos.currency,
+                            side=OrderSide.SELL,
+                            qty=sell_qty,
+                            price=pos.market_price,
+                            usd_cad_rate=usd_cad,
+                            market_phase=sig.phase.value,
+                            rationale=reason,
+                            sim_dt=sim_dt,
+                            sim_label=date_lbl,
+                        )
+                        self._recalc_agent_equity(ag, day_prices, usd_cad)
+                        recent_trade_days.append(idx)
+                        trades_30d += 1
+                        sold = True
+                        break
+
+                if sold or (idx % 5 != 0) or trades_30d >= desk.max_firm_trades_per_30d:
+                    continue
+
+                # 2. Swing BUY every 5 trading days (respecting crash buy freeze & overheat FOMO brake)
+                freeze = desk.crash_guard_enabled and sig.crash_risk_score >= desk.crash_buy_freeze_threshold
+                overheat = sig.overheat_score >= desk.overheat_fomo_threshold
+                candidates: list[tuple[float, Recommendation]] = []
+                for r in recs:
+                    if r.asset_type not in ag.allowed_asset_types or r.currency not in ag.allowed_currencies:
+                        continue
+                    if freeze and r.symbol != "CASH.TO":
+                        continue
+                    adj = self.fm_engine._personality_adjusted_score(ag, r)
+                    if adj >= ag.min_recommendation_score:
+                        candidates.append((adj, r))
+                candidates.sort(key=lambda x: x[0], reverse=True)
+                if not candidates:
+                    continue
+
+                max_bud = min(ag.cash_balance, ag.total_value * (ag.max_single_trade_pct / 100.0))
+                if max_bud <= 50.0:
+                    continue
+                for adj_s, r in candidates:
+                    eff_bud = max_bud * (0.5 if (overheat and r.symbol != "CASH.TO") else 1.0)
+                    unit_cad = self.fm_engine._quote_price_in_currency(r.current_price, r.currency, Currency.CAD, usd_cad)
+                    if unit_cad <= 0:
+                        continue
+                    qty = float(math.floor(eff_bud / unit_cad))
+                    if qty < 1.0:
+                        continue
+                    self._execute_virtual_trade(
+                        session=session,
+                        agent=ag,
+                        symbol=r.symbol,
+                        name=r.name,
+                        asset_type=r.asset_type,
+                        currency=r.currency,
+                        side=OrderSide.BUY,
+                        qty=qty,
+                        price=r.current_price,
+                        usd_cad_rate=usd_cad,
+                        market_phase=sig.phase.value,
+                        rationale=f"스윙 분할매수(추천 {adj_s:.1f}%, 국면 {sig.phase.value})",
+                        sim_dt=sim_dt,
+                        sim_label=date_lbl,
+                    )
+                    self._recalc_agent_equity(ag, day_prices, usd_cad)
+                    recent_trade_days.append(idx)
+                    trades_30d += 1
+                    break
+
+            tot_eq = round(sum(a.total_value for a in session.paper_agents), 2)
+            session.current_equity_cad = tot_eq
+            session.peak_equity_cad = round(max(session.peak_equity_cad, tot_eq), 2)
+            dd = round(max(0.0, (session.peak_equity_cad - tot_eq) / session.peak_equity_cad * 100.0), 2) if session.peak_equity_cad > 0 else 0.0
+            session.max_drawdown_pct = round(max(session.max_drawdown_pct, dd), 2)
+            bench_eq = round(initial_capital_cad * (b_now / max(bench_start, 0.01)), 2)
+            raw_curve.append(PaperEquityPoint(label=date_lbl, equity_cad=tot_eq, benchmark_cad=bench_eq, phase=sig.phase.value))
+
+        # Downsample equity curve to <= 45 points
+        step = max(1, len(raw_curve) // 45)
+        idxs = list(range(0, len(raw_curve), step))
+        if raw_curve and idxs[-1] != len(raw_curve) - 1:
+            idxs.append(len(raw_curve) - 1)
+        session.equity_curve = [raw_curve[i] for i in idxs]
+        session.cycles_run = n_days
+        session.ended_at = utc_now()
+        session.status = PaperTestStatus.COMPLETED
+
+        learned_mem, new_lessons = (
+            self.learn_from_session(session) if apply_learning else (self.get_learning_memory(), [])
+        )
+        session.report = self._build_report(session, new_lessons)
+        self._archive_session(session)
+
+        self.repo.append_audit_log(
+            AuditLogEntry(
+                event_type="PAPER_REPLAY_COMPLETED",
+                summary=(
+                    f"{n_days}일 고속 모의투자 완료: 수익률 {session.report.total_return_pct:+.2f}% "
+                    f"(알파 {session.report.alpha_pct:+.2f}%), 적합도 {session.report.readiness_verdict}"
+                ),
+            )
+        )
+        return {
+            "session": session.model_dump(mode="json"),
+            "report": session.report.model_dump(mode="json"),
+            "learning_memory": learned_mem.model_dump(mode="json"),
+        }
+
+    # === Adaptive Learning & Report Generation ===
+
+    def learn_from_session(self, session: PaperTestSession) -> tuple[AgentLearningMemory, list[str]]:
+        """Analyze executed trades and open positions from a completed paper session and persist lessons."""
+        mem = self.get_learning_memory()
+        sym_pnls: dict[str, list[float]] = {}
+        pers_pnls: dict[str, list[float]] = {}
+        phase_pnls: dict[str, list[float]] = {}
+
+        # Realized SELL outcomes
+        for t in session.trades:
+            if t.side == OrderSide.SELL and t.value_cad > 0:
+                pct = (t.realized_pnl_cad / max(t.value_cad - t.realized_pnl_cad, 1.0)) * 100.0
+                sym_pnls.setdefault(t.symbol, []).append(pct)
+                pers_pnls.setdefault(t.personality, []).append(pct)
+                phase_pnls.setdefault(t.market_phase, []).append(pct)
+
+        # End-of-session open position MTM performance
+        for ag in session.paper_agents:
+            pers_pnls.setdefault(ag.personality.value, []).append(ag.return_pct)
+            for pos in ag.positions:
+                if pos.avg_cost > 0:
+                    u_pct = ((pos.market_price - pos.avg_cost) / pos.avg_cost) * 100.0
+                    sym_pnls.setdefault(pos.symbol, []).append(u_pct)
+
+        def _merge(bucket: dict[str, dict[str, float]], samples: dict[str, list[float]]) -> None:
+            for key, vals in samples.items():
+                cur = bucket.get(key, {"count": 0.0, "wins": 0.0, "avg_pnl_pct": 0.0})
+                prev_n = cur["count"]
+                new_n = prev_n + len(vals)
+                wins = cur["wins"] + sum(1 for v in vals if v > 0)
+                total_sum = cur["avg_pnl_pct"] * prev_n + sum(vals)
+                avg_v = total_sum / max(new_n, 1.0)
+                bucket[key] = {
+                    "count": round(new_n, 0),
+                    "wins": round(wins, 0),
+                    "avg_pnl_pct": round(avg_v, 2),
+                }
+
+        _merge(mem.symbol_stats, sym_pnls)
+        _merge(mem.personality_stats, pers_pnls)
+        _merge(mem.phase_stats, phase_pnls)
+
+        for sym, st in mem.symbol_stats.items():
+            adj = max(-6.0, min(6.0, round(st["avg_pnl_pct"] * 0.25, 2)))
+            mem.symbol_score_adjustments[sym] = adj
+
+        new_lessons: list[str] = []
+        if sym_pnls:
+            best_sym = max(sym_pnls.items(), key=lambda kv: sum(kv[1]) / len(kv[1]))
+            worst_sym = min(sym_pnls.items(), key=lambda kv: sum(kv[1]) / len(kv[1]))
+            b_avg = sum(best_sym[1]) / len(best_sym[1])
+            w_avg = sum(worst_sym[1]) / len(worst_sym[1])
+            new_lessons.append(f"최우수 성과 티커: {best_sym[0]} (평균 {b_avg:+.1f}% → 스코어 {mem.symbol_score_adjustments.get(best_sym[0], 0):+.1f}점 학습)")
+            if w_avg < 0:
+                new_lessons.append(f"부진 유의 티커: {worst_sym[0]} (평균 {w_avg:+.1f}% → 선별 기준 강화)")
+
+        if session.paper_agents:
+            top_ag = max(session.paper_agents, key=lambda a: a.return_pct)
+            new_lessons.append(f"최고 성과 PM 성향: {top_ag.personality.value} ({top_ag.name}, {top_ag.return_pct:+.2f}%)")
+
+        if session.max_drawdown_pct > 10.0:
+            new_lessons.append(f"세션 최대낙폭 -{session.max_drawdown_pct:.1f}% 기록 → DEFENSIVE 현금 비중 상향 권장")
+        else:
+            new_lessons.append(f"낙폭 통제 우수 (최대낙폭 -{session.max_drawdown_pct:.1f}%)")
+
+        mem.sessions_learned += 1
+        mem.total_trades_analyzed += len(session.trades)
+        combined = new_lessons + [x for x in mem.lessons if x not in new_lessons]
+        mem.lessons = combined[:12]
+        self.save_learning_memory(mem)
+        return mem, new_lessons
+
+    def _build_report(self, session: PaperTestSession, learned_lessons: list[str]) -> PaperTestReport:
+        init_c = max(session.initial_capital_cad, 1.0)
+        final_eq = session.current_equity_cad
+        tot_ret = round(((final_eq - init_c) / init_c) * 100.0, 2)
+        bench_final = session.equity_curve[-1].benchmark_cad if session.equity_curve else init_c
+        bench_ret = round(((bench_final - init_c) / init_c) * 100.0, 2)
+        alpha = round(tot_ret - bench_ret, 2)
+
+        # Approximate Sharpe from equity curve steps
+        rets: list[float] = []
+        for i in range(1, len(session.equity_curve)):
+            prev_e = max(session.equity_curve[i - 1].equity_cad, 1.0)
+            rets.append((session.equity_curve[i].equity_cad - prev_e) / prev_e)
+        if len(rets) >= 2:
+            mean_r = sum(rets) / len(rets)
+            std_r = math.sqrt(sum((r - mean_r) ** 2 for r in rets) / (len(rets) - 1))
+            sharpe = round((mean_r / std_r) * math.sqrt(252.0 / 5.0), 2) if std_r > 1e-8 else 0.0
+        else:
+            sharpe = 0.0
+
+        sell_trades = [t for t in session.trades if t.side == OrderSide.SELL]
+        if sell_trades:
+            wins = sum(1 for t in sell_trades if t.realized_pnl_cad > 0)
+            win_rate = round((wins / len(sell_trades)) * 100.0, 1)
+            avg_hold = round(sum(t.holding_days for t in sell_trades) / len(sell_trades), 1)
+        else:
+            profitable_pms = sum(1 for a in session.paper_agents if a.return_pct > 0)
+            win_rate = round((profitable_pms / max(len(session.paper_agents), 1)) * 100.0, 1)
+            avg_hold = float(max(session.cycles_run, 1))
+
+        # CRA TFSA Compliance verification across simulated trades
+        desk = self.repo.get_desk_config()
+        non_emerg_early = [
+            t
+            for t in sell_trades
+            if t.holding_days < desk.min_holding_days and "손절" not in t.rationale and "CRASH" not in t.rationale
+        ]
+        cra_compliant = len(non_emerg_early) == 0
+        cra_note = (
+            f"CRA TFSA 비데이트레이딩 준수 (총 {len(session.trades)}건 거래, 조기 단타 매도 0건)"
+            if cra_compliant
+            else f"주의: 최소 보유일({desk.min_holding_days}일) 미만 비긴급 매도 {len(non_emerg_early)}건 발생"
+        )
+
+        # Go-Live Readiness Score (0..100) with strict hard gates
+        score = 50.0
+        if tot_ret >= 3.0:
+            score += 15.0
+        elif tot_ret > 0.0:
+            score += 10.0
+        elif tot_ret <= -5.0:
+            score -= 20.0
+        else:
+            score -= 10.0
+
+        if alpha >= 1.0:
+            score += 10.0
+        elif alpha >= 0.0:
+            score += 5.0
+        elif alpha <= -3.0:
+            score -= 10.0
+
+        if session.max_drawdown_pct <= 8.0:
+            score += 10.0
+        elif session.max_drawdown_pct <= 12.0:
+            score += 5.0
+        elif session.max_drawdown_pct > 18.0:
+            score -= 15.0
+
+        if sharpe >= 0.8:
+            score += 10.0
+        elif sharpe < 0.0:
+            score -= 10.0
+
+        if session.trades:
+            if win_rate >= 55.0:
+                score += 10.0
+            elif win_rate < 40.0:
+                score -= 10.0
+
+        score += 10.0 if cra_compliant else -20.0
+        score = round(max(0.0, min(100.0, score)), 1)
+        ready_gate = (
+            score >= 75.0
+            and tot_ret > 0.0
+            and sharpe >= 0.0
+            and win_rate >= 40.0
+            and cra_compliant
+        )
+        verdict = "READY" if ready_gate else ("CAUTION" if score >= 45.0 else "NOT_READY")
+
+        summaries: list[PaperAgentSummary] = []
+        for ag in sorted(session.paper_agents, key=lambda x: x.return_pct, reverse=True):
+            ag_trades = [t for t in session.trades if t.agent_id == ag.agent_id]
+            ag_sells = [t for t in ag_trades if t.side == OrderSide.SELL]
+            ag_win = (
+                round(sum(1 for t in ag_sells if t.realized_pnl_cad > 0) / len(ag_sells) * 100.0, 1)
+                if ag_sells
+                else (100.0 if ag.return_pct >= 0 else 0.0)
+            )
+            grade = "A" if (ag.return_pct >= 2.0 and ag.drawdown_pct <= 8.0) else "B" if ag.return_pct >= 0 else "C"
+            summaries.append(
+                PaperAgentSummary(
+                    agent_id=ag.agent_id,
+                    agent_name=ag.name,
+                    personality=ag.personality.value,
+                    allocated_cad=ag.allocated_budget,
+                    final_equity_cad=ag.total_value,
+                    return_pct=ag.return_pct,
+                    max_drawdown_pct=ag.drawdown_pct,
+                    trades_count=len(ag_trades),
+                    win_rate_pct=ag_win,
+                    realized_pnl_cad=ag.realized_pnl,
+                    grade=grade,
+                )
+            )
+
+        recs_advice: list[str] = []
+        if verdict == "READY":
+            recs_advice.append("모의투자 검증 지표가 실전 투입 기준(75점+ · 플러스 수익률 · 승률 40%+)을 모두 충족합니다. 초기엔 HUMAN_FINAL_GATE(사용자 최종 승인)로 소액 투입을 권장합니다.")
+        elif verdict == "CAUTION":
+            if tot_ret <= 0.0 and alpha > 0.0:
+                recs_advice.append(
+                    f"하락장 방어(벤치마크 대비 알파 {alpha:+.2f}%)는 우수했으나 누적 수익률({tot_ret:+.2f}%)이 마이너스입니다. 180~250거래일(상승장 포함) 추가 검증 후 투입하세요."
+                )
+            else:
+                recs_advice.append("수익률/샤프/승률 지표가 실전 투입 기준에 미달해 추가 검증·파라미터 조정을 권장합니다.")
+        else:
+            recs_advice.append("실전 자금 투입 보류 권고: 리스크 파라미터(손절 한도, 최소 추천도, 하락장 방어 기준)를 보수적으로 재조정하세요.")
+        if alpha < 0:
+            recs_advice.append(f"벤치마크({session.benchmark_symbol} {bench_ret:+.2f}%) 대비 알파가 {alpha:+.2f}%입니다. XEQT/VFV 코어 ETF 비중 확대를 고려하세요.")
+
+        ended_at = session.ended_at or utc_now()
+        md_lines = [
+            f"# MapleFolio 펀드매니저 모의투자 종료 리포트 ({session.name})",
+            "",
+            f"- **테스트 모드**: `{session.mode.value}` · **벤치마크**: `{session.benchmark_symbol}`",
+            f"- **실전 투입 적합도**: **{verdict}** (`{score:.0f} / 100점`)",
+            f"- **초기 자본 → 최종 평가자산**: `${init_c:,.2f} CAD` → `${final_eq:,.2f} CAD` (**{tot_ret:+.2f}%**)",
+            f"- **벤치마크 수익률 / 알파**: `{bench_ret:+.2f}%` / **{alpha:+.2f}%**",
+            f"- **최대 낙폭(MDD) / 샤프 지수**: `-{session.max_drawdown_pct:.2f}%` / `{sharpe:.2f}`",
+            f"- **총 가상 거래 / 승률 / 평균 보유일**: `{len(session.trades)}회` / `{win_rate:.1f}%` / `{avg_hold:.1f}일`",
+            f"- **CRA TFSA 준수 여부**: {'PASS' if cra_compliant else 'WARN'} — {cra_note}",
+            "",
+            "## 에이전트별 성과 리더보드",
+            "| PM 이름 | 성향 | 배정(CAD) | 최종(CAD) | 수익률 | 낙폭 | 거래 | 등급 |",
+            "| :--- | :--- | ---: | ---: | ---: | ---: | ---: | :---: |",
+        ]
+        for s in summaries:
+            md_lines.append(
+                f"| {s.agent_name} | `{s.personality}` | ${s.allocated_cad:,.0f} | ${s.final_equity_cad:,.0f} | "
+                f"{s.return_pct:+.2f}% | -{s.max_drawdown_pct:.2f}% | {s.trades_count}회 | **{s.grade}** |"
+            )
+        md_lines.extend(["", "## 자동 학습된 교훈", *[f"- {l}" for l in learned_lessons], "", "## 운영 권고사항", *[f"- {r}" for r in recs_advice]])
+
+        return PaperTestReport(
+            session_id=session.session_id,
+            mode=session.mode,
+            benchmark_symbol=session.benchmark_symbol,
+            started_at=session.started_at,
+            ended_at=ended_at,
+            initial_capital_cad=round(init_c, 2),
+            final_equity_cad=round(final_eq, 2),
+            total_return_pct=tot_ret,
+            benchmark_return_pct=bench_ret,
+            alpha_pct=alpha,
+            max_drawdown_pct=session.max_drawdown_pct,
+            sharpe_ratio=sharpe,
+            win_rate_pct=win_rate,
+            total_trades=len(session.trades),
+            avg_holding_days=avg_hold,
+            cra_compliant=cra_compliant,
+            cra_note=cra_note,
+            readiness_verdict=verdict,
+            readiness_score=score,
+            agent_summaries=summaries,
+            learned_lessons=learned_lessons,
+            recommendations=recs_advice,
+            markdown_report="\n".join(md_lines),
+        )

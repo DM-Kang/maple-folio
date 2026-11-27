@@ -302,6 +302,18 @@ class FundManagerEngine:
                 s += 12.0
             else:
                 s -= 15.0
+
+        # Apply adaptive learning memory adjustments accumulated from Paper Test sessions
+        raw_mem = self.repo.get_runtime_setting("fm_learning_memory")
+        if raw_mem:
+            try:
+                import json as _json
+                mem = _json.loads(raw_mem)
+                if mem.get("enabled", True):
+                    adj = float((mem.get("symbol_score_adjustments") or {}).get(rec.symbol, 0.0))
+                    s += max(-6.0, min(6.0, adj))
+            except Exception:
+                pass
         return round(max(0.0, min(100.0, s)), 1)
 
     def decide_for_agent(
@@ -508,11 +520,21 @@ class FundManagerEngine:
         overview: MarketOverview,
         trigger: str,
     ) -> str:
+        lesson_ctx = ""
+        raw_mem = self.repo.get_runtime_setting("fm_learning_memory")
+        if raw_mem:
+            try:
+                import json as _json
+                mem = _json.loads(raw_mem)
+                if mem.get("enabled", True) and mem.get("lessons"):
+                    lesson_ctx = " 과거 모의투자 교훈: " + "; ".join(str(x) for x in mem["lessons"][:2])
+            except Exception:
+                pass
         prompt = (
             f"너는 '{agent.name}' ({agent.personality.value} 성향) 펀드매니저다. "
             f"현재 {overview.regime.value} 장세에서 {symbol} {side.value} {qty:g}주({trigger})를 "
             "CRA TFSA 데이트레이딩 금지(비과세 지위 유지를 위한 장기·스윙 매매) 원칙을 준수하며 "
-            f"대장 에이전트에게 승인 요청하는 이유를 한국어 2문장으로 작성하라. 지시사항: {agent.custom_instructions}"
+            f"대장 에이전트에게 승인 요청하는 이유를 한국어 2문장으로 작성하라. 지시사항: {agent.custom_instructions}{lesson_ctx}"
         )
         ai_text = self.model_registry.generate_text(
             agent.ai_provider, agent.ai_model, prompt, max_tokens=160

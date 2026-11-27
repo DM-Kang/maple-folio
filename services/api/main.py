@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from services.analytics.engine import PortfolioAnalyticsEngine
 from services.api.orchestrator import InvestmentOrchestrator, ProposalError
 from services.fund_managers.engine import FundManagerEngine
+from services.fund_managers.paper_lab import PaperTradingLab
 from services.notifications.notifier import NotificationService
 from services.ops.backup_and_auth import PinAuthManager, create_backup_zip, restore_backup_zip
 from services.recommender.model_sync import AIModelRegistry
@@ -197,6 +198,38 @@ class EmergencyResumeRequest(BaseModel):
     reactivate_agents: bool = False
 
 
+class PaperStartRequest(BaseModel):
+    """Payload to start a sandboxed live-forward PM paper trading session."""
+
+    name: str = "실시간 모의투자 테스트"
+    initial_capital_cad: float = Field(default=10000.0, gt=100.0, le=5000000.0)
+    benchmark_symbol: str = "XEQT.TO"
+
+
+class PaperFinishRequest(BaseModel):
+    """Payload to finalize an active paper test session and generate report."""
+
+    apply_learning: bool = True
+    send_notification: bool = False
+
+
+class PaperReplayRequest(BaseModel):
+    """Payload to run a fast historical replay verification for the PM team."""
+
+    name: str = "과거 데이터 고속 검증"
+    initial_capital_cad: float = Field(default=10000.0, gt=100.0, le=5000000.0)
+    days: int = Field(default=60, ge=5, le=365)
+    benchmark_symbol: str = "XEQT.TO"
+    apply_learning: bool = True
+    send_notification: bool = False
+
+
+class LearningToggleRequest(BaseModel):
+    """Toggle adaptive learning usage in fund manager scoring."""
+
+    enabled: bool = True
+
+
 def create_app(
     settings: Settings | None = None,
     repo: InvestmentRepository | None = None,
@@ -212,6 +245,7 @@ def create_app(
         orchestrator=orchestrator,
         model_registry=ai_registry,
     )
+    paper_lab = PaperTradingLab(repo=repository, orchestrator=orchestrator, fm_engine=fm_engine)
     analytics = PortfolioAnalyticsEngine(repo=repository, market_provider=orchestrator.market_provider)
     tfsa_planner = TFSAPlannerService()
     notifier = NotificationService(repo=repository, settings=app_settings)
@@ -273,6 +307,10 @@ def create_app(
                         )
                     else:
                         await asyncio.to_thread(fm_engine.supervise_all_agents)
+
+                    if not ps_live.emergency_stop and paper_lab.get_active_session() is not None:
+                        await asyncio.to_thread(paper_lab.step_forward_session)
+                        _broadcast_event({"type": "paper_lab_updated", "updated_at": utc_now().isoformat()})
 
                     wl = repository.list_watchlist()
                     if wl:
@@ -729,6 +767,93 @@ def create_app(
         res = fm_engine.reallocate_capital()
         _broadcast_event({"type": "fund_managers_updated", "updated_at": utc_now().isoformat()})
         return res
+
+    # --- Fund Manager Paper Testing Lab & Adaptive Learning ---
+
+    @app.get("/api/fund-managers/paper-test")
+    def get_paper_lab_state() -> dict[str, Any]:
+        """Return active sandbox paper session, archived test reports, and learned memory."""
+        return paper_lab.get_overview_state()
+
+    @app.post("/api/fund-managers/paper-test/start")
+    def start_paper_test(req: PaperStartRequest | None = Body(default=None)) -> dict[str, Any]:
+        """Start a sandboxed live-forward paper trading test across the current PM team."""
+        body = req or PaperStartRequest()
+        sess = paper_lab.start_session(
+            name=body.name,
+            initial_capital_cad=body.initial_capital_cad,
+            benchmark_symbol=body.benchmark_symbol,
+        )
+        _broadcast_event({"type": "paper_lab_updated", "updated_at": utc_now().isoformat()})
+        return sess.model_dump(mode="json")
+
+    @app.post("/api/fund-managers/paper-test/step")
+    def step_paper_test() -> dict[str, Any]:
+        """Advance the active forward paper trading session by one evaluation cycle."""
+        sess = paper_lab.step_forward_session()
+        if sess is None:
+            raise HTTPException(status_code=404, detail="진행 중인 모의투자 테스트가 없습니다.")
+        _broadcast_event({"type": "paper_lab_updated", "updated_at": utc_now().isoformat()})
+        return sess.model_dump(mode="json")
+
+    @app.post("/api/fund-managers/paper-test/finish")
+    def finish_paper_test(req: PaperFinishRequest | None = Body(default=None)) -> dict[str, Any]:
+        """Finalize active paper test, learn outcomes, build evaluation report, and archive it."""
+        body = req or PaperFinishRequest()
+        try:
+            res = paper_lab.finish_session(apply_learning=body.apply_learning)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        if body.send_notification:
+            rep = res["report"]
+            notifier.send_alert(
+                "MapleFolio 모의투자 종료 리포트",
+                f"적합도: {rep['readiness_verdict']} ({rep['readiness_score']}점) | 수익률: {rep['total_return_pct']:+.2f}% (알파 {rep['alpha_pct']:+.2f}%)",
+            )
+        _broadcast_event({"type": "paper_lab_updated", "updated_at": utc_now().isoformat()})
+        return res
+
+    @app.post("/api/fund-managers/paper-test/replay")
+    def run_paper_historical_replay(req: PaperReplayRequest | None = Body(default=None)) -> dict[str, Any]:
+        """Run an instant multi-day historical replay test of the PM team and generate a report."""
+        body = req or PaperReplayRequest()
+        res = paper_lab.run_historical_replay(
+            name=body.name,
+            initial_capital_cad=body.initial_capital_cad,
+            days=body.days,
+            benchmark_symbol=body.benchmark_symbol,
+            apply_learning=body.apply_learning,
+        )
+        if body.send_notification:
+            rep = res["report"]
+            notifier.send_alert(
+                "MapleFolio 고속 모의검증 리포트",
+                f"적합도: {rep['readiness_verdict']} ({rep['readiness_score']}점) | 수익률: {rep['total_return_pct']:+.2f}%",
+            )
+        _broadcast_event({"type": "paper_lab_updated", "updated_at": utc_now().isoformat()})
+        return res
+
+    @app.get("/api/fund-managers/paper-test/reports/{session_id}/markdown")
+    def download_paper_report_markdown(session_id: str) -> Response:
+        """Download completed paper test summary report as Markdown."""
+        sess = paper_lab.get_session_by_id(session_id)
+        if sess is None or sess.report is None:
+            raise HTTPException(status_code=404, detail="모의투자 리포트를 찾을 수 없습니다.")
+        return Response(
+            content=sess.report.markdown_report,
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f"attachment; filename=maple-paper-report-{session_id}.md"},
+        )
+
+    @app.put("/api/fund-managers/paper-test/learning")
+    def toggle_paper_learning(req: LearningToggleRequest) -> dict[str, Any]:
+        """Enable or disable learned paper-test adjustments in PM scoring."""
+        return paper_lab.set_learning_enabled(req.enabled).model_dump(mode="json")
+
+    @app.post("/api/fund-managers/paper-test/learning/reset")
+    def reset_paper_learning() -> dict[str, Any]:
+        """Clear accumulated adaptive learning memory."""
+        return paper_lab.reset_learning_memory().model_dump(mode="json")
 
     # --- Market Search, Custom Universe & Economic Calendar ---
 

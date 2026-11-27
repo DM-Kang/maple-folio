@@ -406,6 +406,52 @@
             <div id="supervisionList" class="news-list"></div>
           </div>
         </div>
+
+        <hr style="border:0;border-top:1px solid var(--border);margin:20px 0;" />
+        <div class="section-head" style="margin-bottom:10px;">
+          <h3 style="margin:0;font-size:15px;">모의 투자 테스트 랩 (Paper Test Mode · 자동 학습 · 종료 리포트)</h3>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <span id="paperSessionBadge" class="badge blue">대기 중</span>
+          </div>
+        </div>
+        <div class="card" style="margin-bottom:14px;border-left:3px solid var(--green);">
+          <div class="form-grid">
+            <div class="form-field"><label>테스트 이름</label><input id="paperNameInput" type="text" value="실전 투입 전 PM 검증" /></div>
+            <div class="form-field"><label>모의 초기 자본 (CAD)</label><input id="paperCapital" type="number" step="500" min="500" value="10000" /></div>
+            <div class="form-field"><label>비교 벤치마크</label><select id="paperBenchmark"><option value="XEQT.TO">XEQT.TO</option><option value="VFV.TO">VFV.TO</option></select></div>
+            <div class="form-field"><label>고속 검증 기간</label><select id="paperDays"><option value="30">최근 30 거래일</option><option value="60" selected>최근 60 거래일</option><option value="90">최근 90 거래일</option><option value="180">최근 180 거래일 (약 9개월)</option><option value="250">최근 250 거래일 (1년)</option></select></div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+            <button id="paperStartBtn" class="approve" onclick="startPaperTest()">실시간 모의투자 시작</button>
+            <button id="paperStepBtn" class="primary" style="display:none;" onclick="stepPaperTest()">1사이클 즉시 진행</button>
+            <button id="paperFinishBtn" class="danger" style="display:none;" onclick="finishPaperTest()">모의투자 종료 &amp; 학습/리포트 생성</button>
+            <button class="primary" onclick="runPaperReplay()">과거 데이터 고속 검증 (즉시 리포트)</button>
+          </div>
+          <div id="paperActiveBar" style="display:flex;gap:8px;flex-wrap:wrap;font-size:12px;"></div>
+        </div>
+
+        <div class="two-col">
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+              <strong style="font-size:14px;">모의투자 종료 리포트 &amp; 실전 투입 적합도</strong>
+              <button id="paperDownloadMdBtn" style="display:none;" onclick="downloadSelectedPaperReport()">리포트 .md 다운로드</button>
+            </div>
+            <div id="paperReportBox" style="font-size:12.5px;color:var(--muted);">모의투자를 종료하거나 고속 검증을 실행하면 수익률·알파·CRA 준수·에이전트별 성적표가 여기에 표시됩니다.</div>
+            <div id="paperChartBox" style="margin-top:10px;background:#0b101b;border:1px solid var(--border);border-radius:10px;padding:8px;"></div>
+          </div>
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+              <strong style="font-size:14px;">자동 학습 메모리 (Adaptive Learning) &amp; 이력</strong>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <select id="paperLearningToggle" onchange="togglePaperLearning()"><option value="true">학습 반영 활성</option><option value="false">학습 비활성</option></select>
+                <button onclick="resetPaperLearning()">학습 초기화</button>
+              </div>
+            </div>
+            <div id="paperLearningBox" style="font-size:12.5px;color:var(--muted);margin-bottom:10px;"></div>
+            <h4 style="margin:8px 0 6px;font-size:13px;color:var(--muted);">완료된 테스트 리포트 목록</h4>
+            <div id="paperHistoryList" class="news-list"></div>
+          </div>
+        </div>
       </section>
     </div>
 
@@ -1063,6 +1109,182 @@
       await loadFundManagers();
     }
 
+    // --- Paper Trading Lab & Adaptive Learning ---
+    let PAPER_STATE = null;
+    let SELECTED_PAPER_SESSION_ID = '';
+
+    async function loadPaperLab() {
+      const data = await api('/api/fund-managers/paper-test');
+      PAPER_STATE = data;
+      const active = data.active_session;
+      const history = data.history || [];
+      const mem = data.learning_memory || {};
+
+      const badge = document.getElementById('paperSessionBadge');
+      const startBtn = document.getElementById('paperStartBtn');
+      const stepBtn = document.getElementById('paperStepBtn');
+      const finishBtn = document.getElementById('paperFinishBtn');
+
+      if (active) {
+        badge.textContent = `모의투자 진행 중 (Cycle #${active.cycles_run})`;
+        badge.className = 'badge green';
+        startBtn.style.display = 'none';
+        stepBtn.style.display = 'inline-block';
+        finishBtn.style.display = 'inline-block';
+        const ret = ((active.current_equity_cad - active.initial_capital_cad) / Math.max(active.initial_capital_cad, 1) * 100).toFixed(2);
+        document.getElementById('paperActiveBar').innerHTML = `
+          <span class="badge blue">세션: ${active.name}</span>
+          <span class="badge blue">가상 자산: $${Number(active.current_equity_cad).toLocaleString()} / $${Number(active.initial_capital_cad).toLocaleString()} CAD</span>
+          <span class="badge ${Number(ret) >= 0 ? 'green' : 'red'}">수익률: ${Number(ret) >= 0 ? '+' : ''}${ret}%</span>
+          <span class="badge amber">최대낙폭: -${active.max_drawdown_pct}%</span>
+          <span class="badge">가상 체결: ${(active.trades || []).length}건</span>
+        `;
+      } else {
+        badge.textContent = '대기 중 (샌드박스)';
+        badge.className = 'badge blue';
+        startBtn.style.display = 'inline-block';
+        stepBtn.style.display = 'none';
+        finishBtn.style.display = 'none';
+        document.getElementById('paperActiveBar').innerHTML = '<span style="color:var(--muted);">실제 돈·주문 큐와 완전히 분리된 샌드박스에서 펀드매니저 팀을 테스트하고 성과를 자동 학습합니다.</span>';
+      }
+
+      document.getElementById('paperLearningToggle').value = String(mem.enabled ?? true);
+      const adjEntries = Object.entries(mem.symbol_score_adjustments || {});
+      document.getElementById('paperLearningBox').innerHTML = `
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
+          <span class="badge blue">학습 세션: ${mem.sessions_learned || 0}회</span>
+          <span class="badge blue">분석 거래/포지션: ${mem.total_trades_analyzed || 0}건</span>
+          ${adjEntries.map(([sym, adj]) => `<span class="badge ${adj >= 0 ? 'green' : 'red'}">${sym}: ${adj >= 0 ? '+' : ''}${adj}점</span>`).join('')}
+        </div>
+        ${(mem.lessons || []).length ? `<ul style="margin:4px 0 0;padding-left:18px;color:#cbd5e1;">${mem.lessons.slice(0, 5).map(l => `<li>${l}</li>`).join('')}</ul>` : '<div>아직 누적된 학습 교훈이 없습니다.</div>'}
+      `;
+
+      document.getElementById('paperHistoryList').innerHTML = history.length
+        ? history.slice(0, 6).map(h => {
+            const r = h.report || {};
+            const vCls = r.readiness_verdict === 'READY' ? 'green' : r.readiness_verdict === 'CAUTION' ? 'amber' : 'red';
+            return `
+              <div class="card" style="padding:8px 10px;cursor:pointer;" onclick="selectPaperReport('${h.session_id}')">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                  <strong style="font-size:12.5px;">${h.name} (${h.mode === 'HISTORICAL_REPLAY' ? '고속검증' : '실시간'})</strong>
+                  <span class="badge ${vCls}">${r.readiness_verdict || '-'} (${r.readiness_score ?? 0}점)</span>
+                </div>
+                <div style="font-size:11.5px;color:var(--muted);margin-top:2px;">수익률 ${r.total_return_pct >= 0 ? '+' : ''}${r.total_return_pct ?? 0}% · 알파 ${r.alpha_pct >= 0 ? '+' : ''}${r.alpha_pct ?? 0}% · MDD -${r.max_drawdown_pct ?? 0}%</div>
+              </div>
+            `;
+          }).join('')
+        : '<div style="color:var(--muted);font-size:12px;">완료된 모의투자 리포트가 없습니다.</div>';
+
+      const targetSess = history.find(h => h.session_id === SELECTED_PAPER_SESSION_ID) || history[0] || null;
+      if (targetSess && targetSess.report) {
+        SELECTED_PAPER_SESSION_ID = targetSess.session_id;
+        renderPaperReport(targetSess);
+      } else {
+        document.getElementById('paperDownloadMdBtn').style.display = 'none';
+        document.getElementById('paperChartBox').innerHTML = '';
+      }
+    }
+
+    function selectPaperReport(sessionId) {
+      SELECTED_PAPER_SESSION_ID = sessionId;
+      const sess = (PAPER_STATE?.history || []).find(h => h.session_id === sessionId);
+      if (sess) renderPaperReport(sess);
+    }
+
+    function renderPaperReport(sess) {
+      const r = sess.report;
+      if (!r) return;
+      document.getElementById('paperDownloadMdBtn').style.display = 'inline-block';
+      const vCls = r.readiness_verdict === 'READY' ? 'green' : r.readiness_verdict === 'CAUTION' ? 'amber' : 'red';
+      document.getElementById('paperReportBox').innerHTML = `
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+          <span class="badge ${vCls}">실전 적합도: ${r.readiness_verdict} (${r.readiness_score}점/100)</span>
+          <span class="badge ${r.total_return_pct >= 0 ? 'green' : 'red'}">수익률: ${r.total_return_pct >= 0 ? '+' : ''}${r.total_return_pct}% ($${Number(r.final_equity_cad).toLocaleString()})</span>
+          <span class="badge ${r.alpha_pct >= 0 ? 'green' : 'amber'}">알파(${r.benchmark_symbol}): ${r.alpha_pct >= 0 ? '+' : ''}${r.alpha_pct}%</span>
+          <span class="badge amber">MDD: -${r.max_drawdown_pct}% · 샤프: ${r.sharpe_ratio}</span>
+          <span class="badge ${r.cra_compliant ? 'green' : 'red'}">${r.cra_compliant ? 'CRA 준수' : 'CRA 주의'}</span>
+        </div>
+        <div style="font-size:12px;color:#cbd5e1;margin-bottom:6px;">${r.cra_note} · 거래 ${r.total_trades}건 · 승률 ${r.win_rate_pct}%</div>
+        <table><thead><tr><th>PM</th><th>성향</th><th>수익률</th><th>낙폭</th><th>거래</th><th>등급</th></tr></thead><tbody>
+          ${(r.agent_summaries || []).map(a => `<tr><td>${a.agent_name}</td><td>${a.personality}</td><td class="${a.return_pct >= 0 ? 'up' : 'down'}">${a.return_pct >= 0 ? '+' : ''}${a.return_pct}%</td><td>-${a.max_drawdown_pct}%</td><td>${a.trades_count}</td><td><strong>${a.grade}</strong></td></tr>`).join('')}
+        </tbody></table>
+        ${(r.recommendations || []).length ? `<div style="margin-top:8px;color:#7dd3fc;font-size:12px;">💡 ${r.recommendations.join(' / ')}</div>` : ''}
+      `;
+      const curve = sess.equity_curve || [];
+      if (curve.length >= 2) {
+        document.getElementById('paperChartBox').innerHTML = renderBacktestSvg(
+          curve.map(pt => pt.label),
+          curve.map(pt => pt.equity_cad),
+          curve.map(pt => pt.benchmark_cad),
+          r.benchmark_symbol
+        );
+      } else {
+        document.getElementById('paperChartBox').innerHTML = '';
+      }
+    }
+
+    async function startPaperTest() {
+      const payload = {
+        name: document.getElementById('paperNameInput').value.trim() || '실시간 모의투자',
+        initial_capital_cad: Number(document.getElementById('paperCapital').value) || 10000,
+        benchmark_symbol: document.getElementById('paperBenchmark').value,
+      };
+      await api('/api/fund-managers/paper-test/start', { method: 'POST', body: JSON.stringify(payload) });
+      showToast('샌드박스 실시간 모의투자를 시작했습니다.');
+      await loadPaperLab();
+    }
+
+    async function stepPaperTest() {
+      await api('/api/fund-managers/paper-test/step', { method: 'POST' });
+      showToast('모의투자 1사이클을 실행했습니다.');
+      await loadPaperLab();
+    }
+
+    async function finishPaperTest() {
+      const res = await api('/api/fund-managers/paper-test/finish', {
+        method: 'POST',
+        body: JSON.stringify({ apply_learning: true, send_notification: false }),
+      });
+      SELECTED_PAPER_SESSION_ID = res.session.session_id;
+      showToast(`모의투자 종료! 적합도 ${res.report.readiness_verdict} (${res.report.readiness_score}점) · 자동 학습 완료`);
+      await Promise.all([loadPaperLab(), loadAudit()]);
+    }
+
+    async function runPaperReplay() {
+      const payload = {
+        name: `${document.getElementById('paperDays').value}일 고속 모의검증`,
+        initial_capital_cad: Number(document.getElementById('paperCapital').value) || 10000,
+        days: Number(document.getElementById('paperDays').value) || 60,
+        benchmark_symbol: document.getElementById('paperBenchmark').value,
+        apply_learning: true,
+        send_notification: false,
+      };
+      showToast('과거 시장 데이터로 펀드매니저 팀 고속 시뮬레이션 중...');
+      const res = await api('/api/fund-managers/paper-test/replay', { method: 'POST', body: JSON.stringify(payload) });
+      SELECTED_PAPER_SESSION_ID = res.session.session_id;
+      showToast(`고속 검증 완료! 적합도 ${res.report.readiness_verdict} (${res.report.readiness_score}점) · 학습 반영됨`);
+      await Promise.all([loadPaperLab(), loadAudit()]);
+    }
+
+    async function togglePaperLearning() {
+      const enabled = document.getElementById('paperLearningToggle').value === 'true';
+      await api('/api/fund-managers/paper-test/learning', { method: 'PUT', body: JSON.stringify({ enabled }) });
+      showToast(enabled ? '모의투자 학습 메모리를 실제 판단에 반영합니다.' : '모의투자 학습 반영을 일시 중지했습니다.');
+      await loadPaperLab();
+    }
+
+    async function resetPaperLearning() {
+      if (!confirm('누적된 모의투자 학습 데이터를 초기화하시겠습니까?')) return;
+      await api('/api/fund-managers/paper-test/learning/reset', { method: 'POST' });
+      showToast('학습 메모리를 초기화했습니다.');
+      await loadPaperLab();
+    }
+
+    function downloadSelectedPaperReport() {
+      if (!SELECTED_PAPER_SESSION_ID) return;
+      window.location.href = `/api/fund-managers/paper-test/reports/${SELECTED_PAPER_SESSION_ID}/markdown`;
+    }
+
     function editAgent(agentId) {
       const a = (FM_STATE?.agents || []).find(x => x.agent_id === agentId);
       if (!a) return;
@@ -1418,6 +1640,9 @@
       es.addEventListener('emergency_stop_updated', () => {
         Promise.all([loadEmergencyStatus(), loadFundManagers(), loadProposals(), loadSettings(), loadAudit()]).catch(() => {});
       });
+      es.addEventListener('paper_lab_updated', () => {
+        loadPaperLab().catch(() => {});
+      });
     }
 
     async function loadEmergencyStatus() {
@@ -1475,7 +1700,7 @@
         loadEmergencyStatus(), loadMarket(), loadRecommendations(), loadPortfolio(), loadProposals(),
         loadAudit(), loadSettings(), loadConnections(), loadNotifications(),
         loadDividendsAndLedger(), saveAndPreviewRebalance(), runBacktestAndMc(),
-        syncAiModels(false).then(() => loadFundManagers()),
+        syncAiModels(false).then(() => Promise.all([loadFundManagers(), loadPaperLab()])),
       ]);
       updateSyncBadge();
       connectLiveStream();
