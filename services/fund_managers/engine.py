@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import math
 from datetime import timedelta
+import json
+import math
 from typing import Any
 
 from services.api.orchestrator import InvestmentOrchestrator, ProposalError
@@ -77,6 +78,121 @@ PERSONALITY_CATALOG: list[dict[str, str]] = [
     },
 ]
 
+PRESET_MANAGER_CATALOG: list[dict[str, Any]] = [
+    {
+        "preset_id": "core_conservative",
+        "name": "코어 안정 매니저",
+        "tagline": "XEQT.TO · VFV.TO · CASH.TO 저비용 글로벌 코어 분산 운용",
+        "personality": AgentPersonality.CONSERVATIVE,
+        "budget_currency": Currency.CAD,
+        "allocated_budget": 3000.0,
+        "max_drawdown_pct": 8.0,
+        "max_single_trade_pct": 35.0,
+        "min_recommendation_score": 64.0,
+        "allowed_asset_types": [AssetType.ETF, AssetType.FUND],
+        "allowed_currencies": [Currency.CAD],
+        "custom_instructions": "XEQT.TO, VFV.TO, CASH.TO 중심의 저비용 CAD 분산 운용",
+    },
+    {
+        "preset_id": "ca_dividend",
+        "name": "캐나다 배당 인컴 매니저",
+        "tagline": "ZEB.TO · XEI.TO · RY.TO 비과세 캐나다 배당 현금흐름 특화",
+        "personality": AgentPersonality.INCOME_DIVIDEND,
+        "budget_currency": Currency.CAD,
+        "allocated_budget": 2500.0,
+        "max_drawdown_pct": 10.0,
+        "max_single_trade_pct": 40.0,
+        "min_recommendation_score": 60.0,
+        "allowed_asset_types": [AssetType.ETF, AssetType.STOCK],
+        "allowed_currencies": [Currency.CAD],
+        "custom_instructions": "ZEB.TO, XEI.TO, RY.TO 등 비과세 CAD 배당 자산 선호",
+    },
+    {
+        "preset_id": "na_growth",
+        "name": "북미 성장 추구 매니저",
+        "tagline": "NVDA · QQQM · MSFT · SHOP.TO AI·빅테크 고성장 수익 추구",
+        "personality": AgentPersonality.AGGRESSIVE,
+        "budget_currency": Currency.USD,
+        "allocated_budget": 1500.0,
+        "max_drawdown_pct": 15.0,
+        "max_single_trade_pct": 40.0,
+        "min_recommendation_score": 58.0,
+        "allowed_asset_types": [AssetType.STOCK, AssetType.ETF],
+        "allowed_currencies": [Currency.USD, Currency.CAD],
+        "custom_instructions": "NVDA, QQQM, MSFT, SHOP.TO 등 고성장 모멘텀 종목 집중",
+    },
+    {
+        "preset_id": "cad_tfsa_optimizer",
+        "name": "CAD TFSA 절세최적화 매니저",
+        "tagline": "환전수수료 1.5%·미국 배당 원천징수 15% 완전 회피 CAD 전용 전략",
+        "personality": AgentPersonality.CAD_TFSA_OPTIMIZER,
+        "budget_currency": Currency.CAD,
+        "allocated_budget": 3000.0,
+        "max_drawdown_pct": 10.0,
+        "max_single_trade_pct": 35.0,
+        "min_recommendation_score": 60.0,
+        "allowed_asset_types": [AssetType.ETF, AssetType.STOCK],
+        "allowed_currencies": [Currency.CAD],
+        "custom_instructions": "VFV.TO, XEQT.TO, ZEB.TO 등 환전수수료 0% CAD 상장 자산만 편입",
+    },
+    {
+        "preset_id": "value_contrarian",
+        "name": "가치·역발상 저평가 매니저",
+        "tagline": "낮은 PER · 견고한 펀더멘털 대비 저평가 우량주 조정 시 분할 매집",
+        "personality": AgentPersonality.VALUE_CONTRARIAN,
+        "budget_currency": Currency.CAD,
+        "allocated_budget": 2000.0,
+        "max_drawdown_pct": 11.0,
+        "max_single_trade_pct": 35.0,
+        "min_recommendation_score": 60.0,
+        "allowed_asset_types": [AssetType.ETF, AssetType.STOCK],
+        "allowed_currencies": [Currency.CAD, Currency.USD],
+        "custom_instructions": "과매도 우량 배당/금융주 및 저밸류 자산 중심의 역발상 분할 매집",
+    },
+    {
+        "preset_id": "momentum_trend",
+        "name": "모멘텀·추세 돌파 매니저",
+        "tagline": "상승 돌파(Breakout) 추세 상위 종목 추적 및 트레일링 스탑 수익 관리",
+        "personality": AgentPersonality.MOMENTUM_TREND,
+        "budget_currency": Currency.CAD,
+        "allocated_budget": 2000.0,
+        "max_drawdown_pct": 13.0,
+        "max_single_trade_pct": 35.0,
+        "min_recommendation_score": 61.0,
+        "allowed_asset_types": [AssetType.ETF, AssetType.STOCK],
+        "allowed_currencies": [Currency.CAD, Currency.USD],
+        "custom_instructions": "강세 섹터와 기술적 모멘텀 상위 종목을 추적하되 CRA 최소 보유기간 준수",
+    },
+    {
+        "preset_id": "defensive_hedge",
+        "name": "폭락 방어·현금헤지 매니저",
+        "tagline": "하락·변동성 장세에서 CASH.TO 이자수익과 저베타 방어 자산 비중 확대",
+        "personality": AgentPersonality.DEFENSIVE_HEDGE,
+        "budget_currency": Currency.CAD,
+        "allocated_budget": 2500.0,
+        "max_drawdown_pct": 6.0,
+        "max_single_trade_pct": 45.0,
+        "min_recommendation_score": 55.0,
+        "allowed_asset_types": [AssetType.ETF, AssetType.FUND],
+        "allowed_currencies": [Currency.CAD],
+        "custom_instructions": "CASH.TO 및 저변동 배당 ETF 위주로 포트폴리오 하방 변동성 완충",
+    },
+    {
+        "preset_id": "global_all_weather",
+        "name": "글로벌 올웨더 균형 매니저",
+        "tagline": "글로벌 인덱스 ETF + 북미 우량 배당/성장주 사계절 분산 포트폴리오",
+        "personality": AgentPersonality.BALANCED,
+        "budget_currency": Currency.CAD,
+        "allocated_budget": 3000.0,
+        "max_drawdown_pct": 10.0,
+        "max_single_trade_pct": 35.0,
+        "min_recommendation_score": 60.0,
+        "allowed_asset_types": [AssetType.ETF, AssetType.STOCK],
+        "allowed_currencies": [Currency.CAD, Currency.USD],
+        "custom_instructions": "시장 국면(BREAKOUT/DEFENSIVE)에 맞춰 성장과 방어 비중을 균형 조정",
+    },
+]
+
 
 class FundManagerEngine:
     """Coordinates Chief CIO supervision, subordinate consultations, and budget execution."""
@@ -91,64 +207,72 @@ class FundManagerEngine:
         self.orchestrator = orchestrator
         self.model_registry = model_registry or AIModelRegistry(settings=orchestrator.settings)
 
+    @staticmethod
+    def _build_agent_from_preset(preset: dict[str, Any]) -> FundManagerAgent:
+        budget = float(preset["allocated_budget"])
+        return FundManagerAgent(
+            name=str(preset["name"]),
+            personality=preset["personality"],
+            budget_currency=preset["budget_currency"],
+            allocated_budget=budget,
+            cash_balance=budget,
+            total_value=budget,
+            peak_value=budget,
+            max_drawdown_pct=float(preset["max_drawdown_pct"]),
+            max_single_trade_pct=float(preset["max_single_trade_pct"]),
+            min_recommendation_score=float(preset["min_recommendation_score"]),
+            allowed_asset_types=list(preset["allowed_asset_types"]),
+            allowed_currencies=list(preset["allowed_currencies"]),
+            execution_policy=AgentExecutionPolicy.PAPER_AUTONOMOUS,
+            custom_instructions=str(preset["custom_instructions"]),
+        )
+
     def ensure_default_team(self) -> list[FundManagerAgent]:
         """Seed 3 starter subordinate agents when none exist yet."""
         existing = self.repo.list_agents()
         if existing:
             return existing
-        starters = [
-            FundManagerAgent(
-                name="코어 안정 매니저",
-                personality=AgentPersonality.CONSERVATIVE,
-                budget_currency=Currency.CAD,
-                allocated_budget=3000.0,
-                cash_balance=3000.0,
-                total_value=3000.0,
-                peak_value=3000.0,
-                max_drawdown_pct=8.0,
-                max_single_trade_pct=35.0,
-                min_recommendation_score=64.0,
-                allowed_asset_types=[AssetType.ETF, AssetType.FUND],
-                allowed_currencies=[Currency.CAD],
-                execution_policy=AgentExecutionPolicy.PAPER_AUTONOMOUS,
-                custom_instructions="XEQT.TO, VFV.TO, CASH.TO 중심의 저비용 CAD 분산 운용",
-            ),
-            FundManagerAgent(
-                name="캐나다 배당 인컴 매니저",
-                personality=AgentPersonality.INCOME_DIVIDEND,
-                budget_currency=Currency.CAD,
-                allocated_budget=2500.0,
-                cash_balance=2500.0,
-                total_value=2500.0,
-                peak_value=2500.0,
-                max_drawdown_pct=10.0,
-                max_single_trade_pct=40.0,
-                min_recommendation_score=60.0,
-                allowed_asset_types=[AssetType.ETF, AssetType.STOCK],
-                allowed_currencies=[Currency.CAD],
-                execution_policy=AgentExecutionPolicy.PAPER_AUTONOMOUS,
-                custom_instructions="ZEB.TO, XEI.TO, RY.TO 등 비과세 CAD 배당 자산 선호",
-            ),
-            FundManagerAgent(
-                name="북미 성장 추구 매니저",
-                personality=AgentPersonality.AGGRESSIVE,
-                budget_currency=Currency.USD,
-                allocated_budget=1500.0,
-                cash_balance=1500.0,
-                total_value=1500.0,
-                peak_value=1500.0,
-                max_drawdown_pct=15.0,
-                max_single_trade_pct=40.0,
-                min_recommendation_score=58.0,
-                allowed_asset_types=[AssetType.STOCK, AssetType.ETF],
-                allowed_currencies=[Currency.USD, Currency.CAD],
-                execution_policy=AgentExecutionPolicy.PAPER_AUTONOMOUS,
-                custom_instructions="NVDA, QQQM, MSFT, SHOP.TO 등 고성장 모멘텀 종목 집중",
-            ),
-        ]
-        for agent in starters:
-            self.repo.save_agent(agent)
+        starter_ids = {"core_conservative", "ca_dividend", "na_growth"}
+        for preset in PRESET_MANAGER_CATALOG:
+            if preset["preset_id"] in starter_ids:
+                self.repo.save_agent(self._build_agent_from_preset(preset))
         return self.repo.list_agents()
+
+    def list_presets(self) -> list[dict[str, Any]]:
+        """Return preset manager catalog annotated with whether each preset is already in the team."""
+        existing_names = {a.name for a in self.repo.list_agents()}
+        items: list[dict[str, Any]] = []
+        for p in PRESET_MANAGER_CATALOG:
+            items.append(
+                {
+                    "preset_id": p["preset_id"],
+                    "name": p["name"],
+                    "tagline": p["tagline"],
+                    "personality": p["personality"].value,
+                    "budget_currency": p["budget_currency"].value,
+                    "allocated_budget": p["allocated_budget"],
+                    "max_drawdown_pct": p["max_drawdown_pct"],
+                    "already_added": p["name"] in existing_names,
+                }
+            )
+        return items
+
+    def add_preset_agent(self, preset_id: str) -> FundManagerAgent:
+        """Instantiate and save a subordinate fund manager from a preset id."""
+        preset = next((p for p in PRESET_MANAGER_CATALOG if p["preset_id"] == preset_id), None)
+        if preset is None:
+            raise KeyError(f"Unknown preset_id: {preset_id}")
+        agent = self._build_agent_from_preset(preset)
+        return self.repo.save_agent(agent)
+
+    def add_missing_presets(self) -> list[FundManagerAgent]:
+        """Add all preset managers that are not yet present in the team."""
+        existing_names = {a.name for a in self.repo.list_agents()}
+        added: list[FundManagerAgent] = []
+        for preset in PRESET_MANAGER_CATALOG:
+            if preset["name"] not in existing_names:
+                added.append(self.repo.save_agent(self._build_agent_from_preset(preset)))
+        return added
 
     def _quote_price_in_currency(
         self,
@@ -307,14 +431,39 @@ class FundManagerEngine:
         raw_mem = self.repo.get_runtime_setting("fm_learning_memory")
         if raw_mem:
             try:
-                import json as _json
-                mem = _json.loads(raw_mem)
+                mem = json.loads(raw_mem)
                 if mem.get("enabled", True):
                     adj = float((mem.get("symbol_score_adjustments") or {}).get(rec.symbol, 0.0))
                     s += max(-6.0, min(6.0, adj))
             except Exception:
                 pass
         return round(max(0.0, min(100.0, s)), 1)
+
+    @staticmethod
+    def _parse_ai_decision(raw: str | None) -> dict[str, Any] | None:
+        """Safely extract structured JSON decision {decision, confidence, reason} from LLM text."""
+        if not raw or not raw.strip():
+            return None
+        cleaned = raw.strip()
+        if "```" in cleaned:
+            cleaned = cleaned.replace("```json", "").replace("```", "").strip()
+        start = cleaned.find("{")
+        end = cleaned.rfind("}")
+        if start == -1 or end == -1 or end <= start:
+            return None
+        try:
+            obj = json.loads(cleaned[start : end + 1])
+        except Exception:
+            return None
+        if not isinstance(obj, dict) or "decision" not in obj:
+            return None
+        decision = str(obj.get("decision", "")).strip().upper()
+        try:
+            confidence = max(0.0, min(100.0, float(obj.get("confidence", 70.0))))
+        except (TypeError, ValueError):
+            confidence = 70.0
+        reason = str(obj.get("reason", "")).strip()
+        return {"decision": decision, "confidence": confidence, "reason": reason}
 
     def decide_for_agent(
         self,
@@ -326,6 +475,7 @@ class FundManagerEngine:
         """Let a subordinate agent autonomously pick a BUY or SELL candidate within its budget."""
         rec_map = {r.symbol: r for r in recs}
         desk = self.repo.get_desk_config()
+        chief = self.repo.get_chief_config()
         sig = overview.cycle_signal
         now_naive = utc_now().replace(tzinfo=None)
 
@@ -485,6 +635,29 @@ class FundManagerEngine:
             qty = float(math.floor(eff_budget / unit_price_in_budget))
             if qty < 1.0:
                 continue
+
+            ai_note = ""
+            if chief.ai_conviction_gate_enabled and agent.ai_provider != "deterministic" and agent.ai_model:
+                headlines = " | ".join(n.title for n in overview.news[:3])
+                pm_prompt = (
+                    f"너는 '{agent.name}'({agent.personality.value}) 펀드매니저다. "
+                    f"종목 {rec.symbol} (추천도 {adj_score:.1f}%, 국면 {sig.phase.value}), 뉴스: [{headlines}], "
+                    f"지시사항: [{agent.custom_instructions}]. "
+                    '매수 진행 여부를 JSON으로만 답하라: {"decision":"PROCEED"|"REDUCE_50"|"HOLD","confidence":0-100,"reason":"한국어 1문장"}'
+                )
+                pm_raw = self.model_registry.generate_text(
+                    agent.ai_provider, agent.ai_model, pm_prompt, max_tokens=160
+                )
+                pm_dec = self._parse_ai_decision(pm_raw)
+                if pm_dec:
+                    if pm_dec["decision"] in {"HOLD", "REJECT"} or pm_dec["confidence"] < chief.ai_min_conviction:
+                        continue
+                    if pm_dec["decision"] == "REDUCE_50" and qty >= 2.0:
+                        qty = max(1.0, float(math.floor(qty * 0.5)))
+                        ai_note = f" [AI 비중 50% 축소({agent.ai_model}, {pm_dec['confidence']:.0f}%): {pm_dec['reason']}]"
+                    elif pm_dec["reason"]:
+                        ai_note = f" [AI 판단({agent.ai_model}, {pm_dec['confidence']:.0f}%): {pm_dec['reason']}]"
+
             est_cost = round(qty * unit_price_in_budget, 2)
             cycle_tag = f" · 국면 {sig.phase.value}" + ("(FOMO 50% 축소)" if (overheat_fomo and rec.symbol != "CASH.TO") else "")
             rationale = self._build_agent_rationale(
@@ -495,7 +668,7 @@ class FundManagerEngine:
                 rec,
                 overview,
                 f"성향({agent.personality.value}) 보정 추천도 {adj_score:.1f}%{cycle_tag}",
-            )
+            ) + ai_note
             return {
                 "symbol": rec.symbol,
                 "name": rec.name,
@@ -623,7 +796,45 @@ class FundManagerEngine:
                 "[대장 반려] CAD TFSA 최적화 성향 에이전트의 미국 배당 원천징수 자산 매수는 부적합합니다.",
             )
 
-        # Optional Chief LLM commentary
+        # AI Conviction Gate (when Chief CIO uses a live LLM and gate is enabled)
+        headlines = " | ".join(n.title for n in overview.news[:3])
+        if chief.ai_conviction_gate_enabled and chief.ai_provider != "deterministic" and chief.ai_model:
+            gate_prompt = (
+                f"너는 총괄 대장 에이전트({chief.name})다. 현재 5단계 시장 사이클은 {overview.cycle_signal.phase.value}다. "
+                f"부하 '{agent.name}'의 {symbol} {side.value} {proposal['quantity']:g}주 요청 "
+                f"(근거: {proposal['rationale']}, 최신뉴스: [{headlines}], 대장지시: [{chief.custom_instructions}])을 심사하라. "
+                '반드시 JSON으로만 답하라: {"decision":"APPROVE"|"REDUCE_50"|"REJECT","confidence":0-100,"reason":"한국어 1~2문장"}'
+            )
+            raw_gate = self.model_registry.generate_text(
+                chief.ai_provider, chief.ai_model, gate_prompt, max_tokens=160
+            )
+            parsed = self._parse_ai_decision(raw_gate)
+            if parsed:
+                dec = parsed["decision"]
+                conf = parsed["confidence"]
+                rsn = parsed["reason"] or "정성 리스크 심사 반영"
+                if dec == "REJECT" or (side == OrderSide.BUY and conf < chief.ai_min_conviction):
+                    return (
+                        ChiefDecision.REJECTED,
+                        f"[대장 AI 반려 · {chief.ai_model} · 확신도 {conf:.0f}%] {rsn}",
+                    )
+                if dec == "REDUCE_50" and proposal["quantity"] >= 2.0:
+                    orig_qty = float(proposal["quantity"])
+                    new_qty = max(1.0, float(math.floor(orig_qty * 0.5)))
+                    proposal["quantity"] = new_qty
+                    proposal["estimated_cost_in_budget"] = round(
+                        est_cost * (new_qty / max(orig_qty, 1.0)), 2
+                    )
+                    return (
+                        ChiefDecision.APPROVED,
+                        f"[대장 AI 50% 축소 승인 · {chief.ai_model} · 확신도 {conf:.0f}%] {rsn}",
+                    )
+                return (
+                    ChiefDecision.APPROVED,
+                    f"[대장 AI 승인 · {chief.ai_model} · 확신도 {conf:.0f}%] {rsn}",
+                )
+
+        # Fallback commentary when deterministic or non-JSON LLM response
         prompt = (
             f"너는 총괄 대장 에이전트({chief.name})다. 현재 5단계 시장 사이클은 {overview.cycle_signal.phase.value}다. "
             f"부하 '{agent.name}'의 {symbol} {side.value} "
@@ -1280,4 +1491,5 @@ class FundManagerEngine:
                 e.model_dump(mode="json") for e in self.repo.list_supervision_events(20)
             ],
             "personalities": PERSONALITY_CATALOG,
+            "presets": self.list_presets(),
         }

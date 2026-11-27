@@ -339,6 +339,104 @@ class FundManagerTests(unittest.TestCase):
             self.assertEqual(verdict_rt, DeskVerdict.VETO)
             self.assertIn("반대 매매", msg_rt)
 
+    def test_preset_manager_catalog_and_one_click_hire(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            cfg = Settings(MAPLE_HOME=home, MAPLE_DRY_RUN=True, MAPLE_LIVE_MARKET_DATA=False)
+            repo = InvestmentRepository(db_path=home / "presets.db", settings=cfg)
+            app = create_app(settings=cfg, repo=repo)
+            client = TestClient(app)
+
+            # Ensure starter 3 seeded first, then inspect 8 presets
+            client.get("/api/fund-managers")
+            p_res = client.get("/api/fund-managers/presets")
+            self.assertEqual(p_res.status_code, 200)
+            presets = p_res.json()["presets"]
+            self.assertEqual(len(presets), 8)
+            self.assertEqual(sum(1 for p in presets if p["already_added"]), 3)
+
+            # One-click hire CAD TFSA Optimizer preset
+            add1 = client.post("/api/fund-managers/presets/cad_tfsa_optimizer/add")
+            self.assertEqual(add1.status_code, 200)
+            self.assertEqual(add1.json()["personality"], "CAD_TFSA_OPTIMIZER")
+
+            # Batch add remaining 4 presets without duplicating existing 4
+            add_rest = client.post("/api/fund-managers/presets/add-all-missing")
+            self.assertEqual(add_rest.status_code, 200)
+            self.assertEqual(add_rest.json()["added_count"], 4)
+            self.assertEqual(len(client.get("/api/fund-managers").json()["agents"]), 8)
+
+    def test_ai_conviction_gate_rejects_and_reduces_position_size(self) -> None:
+        class StubRegistry(AIModelRegistry):
+            def __init__(self, settings: Settings, response_map: dict[str, str]) -> None:
+                super().__init__(settings=settings)
+                self.response_map = response_map
+
+            def generate_text(self, provider: str, model: str, prompt: str, max_tokens: int = 220) -> str:
+                return self.response_map.get(model, "")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            cfg = Settings(MAPLE_HOME=home, MAPLE_DRY_RUN=True, MAPLE_LIVE_MARKET_DATA=False)
+            repo = InvestmentRepository(db_path=home / "ai_gate.db", settings=cfg)
+            orch = InvestmentOrchestrator(repo=repo, settings=cfg)
+
+            # 1. Chief AI returns REJECT with low confidence -> blocks trade even when quantitative score passes
+            stub_reject = StubRegistry(
+                cfg,
+                {"gemini-2.5-pro": '{"decision":"REJECT","confidence":35,"reason":"단기 악재로 매수 보류"}'},
+            )
+            fm1 = FundManagerEngine(repo=repo, orchestrator=orch, model_registry=stub_reject)
+            repo.save_chief_config(
+                ChiefAgentConfig(
+                    ai_provider="gemini",
+                    ai_model="gemini-2.5-pro",
+                    ai_conviction_gate_enabled=True,
+                    ai_min_conviction=60.0,
+                )
+            )
+            agent = FundManagerAgent(
+                name="AI 테스트 PM",
+                personality=AgentPersonality.BALANCED,
+                budget_currency=Currency.CAD,
+                allocated_budget=3000.0,
+                cash_balance=3000.0,
+                total_value=3000.0,
+                peak_value=3000.0,
+                allowed_currencies=[Currency.CAD],
+            )
+            repo.save_agent(agent)
+            res_rej = fm1.run_cycle(agent_id=agent.agent_id)
+            c_rej = res_rej["consultations"][0]
+            self.assertEqual(c_rej["chief_decision"], ChiefDecision.REJECTED.value)
+            self.assertFalse(c_rej["executed"])
+
+            # 2. Chief AI returns REDUCE_50 -> halves requested quantity and approves
+            stub_half = StubRegistry(
+                cfg,
+                {"gemini-2.5-pro": '{"decision":"REDUCE_50","confidence":72,"reason":"변동성으로 비중 절반 축소"}'},
+            )
+            fm2 = FundManagerEngine(repo=repo, orchestrator=orch, model_registry=stub_half)
+            overview, recs = orch.ensure_seeded_intelligence()
+            prop = fm2.decide_for_agent(agent, overview, recs, overview.usd_cad_rate)
+            assert prop is not None
+            orig_qty = prop["quantity"]
+            dec, msg = fm2.chief_consult(agent, repo.get_chief_config(), prop, overview)
+            self.assertEqual(dec, ChiefDecision.APPROVED)
+            self.assertIn("50% 축소 승인", msg)
+            if orig_qty >= 2.0:
+                self.assertEqual(prop["quantity"], float(int(orig_qty // 2)))
+
+            # 3. Subordinate PM AI returning HOLD skips candidate
+            stub_pm_hold = StubRegistry(
+                cfg,
+                {"gemini-2.5-flash": '{"decision":"HOLD","confidence":40,"reason":"관망 유지"}'},
+            )
+            fm3 = FundManagerEngine(repo=repo, orchestrator=orch, model_registry=stub_pm_hold)
+            agent.ai_provider = "gemini"
+            agent.ai_model = "gemini-2.5-flash"
+            self.assertIsNone(fm3.decide_for_agent(agent, overview, recs, overview.usd_cad_rate))
+
 
 if __name__ == "__main__":
     unittest.main()

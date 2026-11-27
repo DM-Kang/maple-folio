@@ -368,8 +368,18 @@
             <div class="form-field"><label>연속 반려 중지 한도 (회)</label><input id="chiefAnomalyRejections" type="number" min="1" max="20" /></div>
             <div class="form-field"><label>자동 중지</label><select id="chiefAutoSuspend"><option value="true">활성</option><option value="false">비활성</option></select></div>
             <div class="form-field"><label>백그라운드 자동 운용</label><select id="chiefAutoRun"><option value="false">수동/버튼 실행</option><option value="true">실시간 자동 실행</option></select></div>
+            <div class="form-field"><label>AI 심사권 (Conviction Gate)</label><select id="chiefAiGateEnabled"><option value="true">활성 (AI가 승인/축소/반려)</option><option value="false">비활성 (코멘트만)</option></select></div>
+            <div class="form-field"><label>AI 최소 승인 확신도 (%)</label><input id="chiefAiMinConviction" type="number" step="5" min="0" max="100" /></div>
           </div>
           <div class="form-field"><label>대장 지시사항</label><input id="chiefInstructions" type="text" placeholder="심사 기준 입력" /></div>
+        </div>
+
+        <div class="card" style="margin-bottom:14px;border-left:3px solid var(--green);">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+            <strong style="font-size:14px;">추천 펀드매니저 프리셋 라이브러리 (8종 · 원클릭 팀 합류)</strong>
+            <button class="approve" onclick="addAllMissingPresets()">미참여 프리셋 일괄 추가</button>
+          </div>
+          <div id="presetManagerBar" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;"></div>
         </div>
 
         <h3 style="margin:0 0 8px;font-size:14px;color:var(--muted);">부하 펀드 매니저 에이전트 (개별 예산 운용)</h3>
@@ -946,6 +956,24 @@
       badge.className = `badge ${chief.fund_manager_mode_enabled ? 'green' : 'amber'}`;
       document.getElementById('tabFmCount').textContent = String((state.agents || []).filter(a => a.status === 'ACTIVE').length);
 
+      document.getElementById('presetManagerBar').innerHTML = (state.presets || []).map(p => `
+        <div class="stat-card" style="display:flex;flex-direction:column;justify-content:space-between;gap:6px;">
+          <div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+              <strong style="font-size:13px;">${p.name}</strong>
+              <span class="badge blue">$${Number(p.allocated_budget).toLocaleString()} ${p.budget_currency}</span>
+            </div>
+            <div style="font-size:11px;color:#7dd3fc;margin-top:2px;">${p.personality} · MDD한도 ${p.max_drawdown_pct}%</div>
+            <div style="font-size:11.5px;color:var(--muted);margin-top:3px;">${p.tagline}</div>
+          </div>
+          <div>
+            ${p.already_added
+              ? '<span class="badge green">팀 참여 중</span>'
+              : `<button class="primary" style="width:100%;" onclick="addPresetAgent('${p.preset_id}')">+ 팀에 추가</button>`}
+          </div>
+        </div>
+      `).join('');
+
       const desk = state.desk || {};
       const fm = state.firm_metrics || {};
       const xray = state.overlap_xray || {};
@@ -989,6 +1017,8 @@
       document.getElementById('chiefAnomalyRejections').value = chief.anomaly_max_rejections_streak;
       document.getElementById('chiefAutoSuspend').value = String(chief.auto_suspend_enabled);
       document.getElementById('chiefAutoRun').value = String(chief.fund_manager_mode_enabled);
+      document.getElementById('chiefAiGateEnabled').value = String(chief.ai_conviction_gate_enabled ?? true);
+      document.getElementById('chiefAiMinConviction').value = chief.ai_min_conviction ?? 60;
       document.getElementById('chiefInstructions').value = chief.custom_instructions || '';
 
       const pSel = document.getElementById('agtPersonality');
@@ -1068,6 +1098,8 @@
           anomaly_max_rejections_streak: Number(document.getElementById('chiefAnomalyRejections').value),
           auto_suspend_enabled: document.getElementById('chiefAutoSuspend').value === 'true',
           fund_manager_mode_enabled: document.getElementById('chiefAutoRun').value === 'true',
+          ai_conviction_gate_enabled: document.getElementById('chiefAiGateEnabled').value === 'true',
+          ai_min_conviction: Number(document.getElementById('chiefAiMinConviction').value),
           custom_instructions: document.getElementById('chiefInstructions').value,
         }),
       });
@@ -1107,6 +1139,18 @@
       const res = await api('/api/fund-managers/reallocate', { method: 'POST' });
       showToast(res.message || res.reason);
       await loadFundManagers();
+    }
+
+    async function addPresetAgent(presetId) {
+      const ag = await api(`/api/fund-managers/presets/${presetId}/add`, { method: 'POST' });
+      showToast(`프리셋 '${ag.name}' 매니저를 팀에 추가했습니다.`);
+      await Promise.all([loadFundManagers(), loadPaperLab()]);
+    }
+
+    async function addAllMissingPresets() {
+      const res = await api('/api/fund-managers/presets/add-all-missing', { method: 'POST' });
+      showToast(res.added_count > 0 ? `신규 프리셋 매니저 ${res.added_count}명을 팀에 합류시켰습니다.` : '모든 추천 프리셋 매니저가 이미 팀에 참여 중입니다.');
+      await Promise.all([loadFundManagers(), loadPaperLab()]);
     }
 
     // --- Paper Trading Lab & Adaptive Learning ---

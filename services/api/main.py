@@ -649,6 +649,31 @@ def create_app(
         """Return Chief CIO config, subordinate agents, consultations, and supervision events."""
         return fm_engine.get_state()
 
+    @app.get("/api/fund-managers/presets")
+    def list_fund_manager_presets() -> dict[str, Any]:
+        """Return curated TFSA Fund Manager presets for one-click hiring."""
+        return {"presets": fm_engine.list_presets()}
+
+    @app.post("/api/fund-managers/presets/add-all-missing")
+    def add_all_missing_preset_managers() -> dict[str, Any]:
+        """Add every curated preset manager not yet present in the active roster."""
+        added = fm_engine.add_missing_presets()
+        _broadcast_event({"type": "fund_managers_updated", "updated_at": utc_now().isoformat()})
+        return {
+            "added_count": len(added),
+            "added": [a.model_dump(mode="json") for a in added],
+        }
+
+    @app.post("/api/fund-managers/presets/{preset_id}/add")
+    def add_preset_manager(preset_id: str) -> dict[str, Any]:
+        """Create and add a subordinate fund manager from a curated preset."""
+        try:
+            agent = fm_engine.add_preset_agent(preset_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        _broadcast_event({"type": "fund_managers_updated", "updated_at": utc_now().isoformat()})
+        return agent.model_dump(mode="json")
+
     @app.put("/api/fund-managers/chief")
     def update_chief_config(req: ChiefAgentConfig) -> dict[str, Any]:
         """Update Chief CIO supervision configuration."""

@@ -461,6 +461,8 @@ class ChiefAgentConfig(BaseModel):
     anomaly_max_rejections_streak: int = Field(default=3, ge=1, le=20)
     auto_suspend_enabled: bool = True
     fund_manager_mode_enabled: bool = False
+    ai_conviction_gate_enabled: bool = True
+    ai_min_conviction: float = Field(default=60.0, ge=0.0, le=100.0)
     cycle_interval_seconds: int = Field(default=120, ge=15, le=3600)
     custom_instructions: str = ""
 
