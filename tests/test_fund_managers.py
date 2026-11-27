@@ -1,0 +1,262 @@
+"""Tests for hierarchical Fund Manager Mode, Chief supervision, and live AI model sync."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import tempfile
+import unittest
+
+from fastapi.testclient import TestClient
+import httpx
+
+from services.api.main import create_app
+from services.api.orchestrator import InvestmentOrchestrator
+from services.fund_managers.engine import FundManagerEngine
+from services.recommender.model_sync import AIModelRegistry
+from shared.config import Settings
+from shared.schemas import (
+    AgentExecutionPolicy,
+    AgentPersonality,
+    AgentPosition,
+    AgentStatus,
+    AssetType,
+    ChiefAgentConfig,
+    ChiefDecision,
+    Currency,
+    DeskVerdict,
+    FundManagerAgent,
+    InstitutionalDeskConfig,
+)
+from shared.storage import InvestmentRepository
+
+
+class FundManagerTests(unittest.TestCase):
+    """Verify dynamic model sync, Chief-subordinate consultations, and auto-suspension."""
+
+    def test_dynamic_ai_model_sync_zero_hardcoding(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if "generativelanguage.googleapis.com" in url:
+                return httpx.Response(
+                    200,
+                    json={
+                        "models": [
+                            {"name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"]},
+                            {"name": "models/text-embedding-004", "supportedGenerationMethods": ["embedContent"]},
+                        ]
+                    },
+                )
+            if "api.openai.com/v1/models" in url:
+                return httpx.Response(
+                    200,
+                    json={"data": [{"id": "gpt-4.1-mini"}, {"id": "text-embedding-3-small"}]},
+                )
+            if "api.anthropic.com/v1/models" in url:
+                return httpx.Response(200, json={"data": [{"id": "claude-sonnet-4-5"}]})
+            if "/api/tags" in url:
+                return httpx.Response(200, json={"models": [{"name": "qwen2.5:14b"}]})
+            return httpx.Response(404)
+
+        client = httpx.Client(transport=httpx.MockTransport(handler))
+        settings = Settings(
+            GEMINI_API_KEY="gem-key",
+            OPENAI_API_KEY="oai-key",
+            ANTHROPIC_API_KEY="ant-key",
+            MAPLE_ALLOW_HOST_OLLAMA=True,
+        )
+        registry = AIModelRegistry(settings=settings, http_client=client)
+        providers = {p.provider: p for p in registry.sync_all(force=True)}
+
+        self.assertEqual(providers["gemini"].models, ["gemini-2.5-flash"])
+        self.assertEqual(providers["openai"].models, ["gpt-4.1-mini"])
+        self.assertEqual(providers["anthropic"].models, ["claude-sonnet-4-5"])
+        self.assertEqual(providers["ollama"].models, ["qwen2.5:14b"])
+
+    def test_chief_consultation_budget_execution_and_auto_suspension(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            settings = Settings(MAPLE_HOME=home, MAPLE_DRY_RUN=True, MAPLE_LIVE_MARKET_DATA=False)
+            repo = InvestmentRepository(db_path=home / "fm.db", settings=settings)
+            orch = InvestmentOrchestrator(repo=repo, settings=settings)
+            engine = FundManagerEngine(repo=repo, orchestrator=orch)
+
+            # Create a custom CAD agent and run a consultation + execution cycle
+            agent = FundManagerAgent(
+                name="테스트 CAD 매니저",
+                personality=AgentPersonality.CAD_TFSA_OPTIMIZER,
+                budget_currency=Currency.CAD,
+                allocated_budget=2000.0,
+                cash_balance=2000.0,
+                total_value=2000.0,
+                peak_value=2000.0,
+                max_drawdown_pct=10.0,
+                allowed_currencies=[Currency.CAD],
+                execution_policy=AgentExecutionPolicy.PAPER_AUTONOMOUS,
+            )
+            repo.save_agent(agent)
+
+            res = engine.run_cycle(agent_id=agent.agent_id)
+            self.assertEqual(res["consultations_count"], 1)
+            self.assertEqual(res["consultations"][0]["chief_decision"], ChiefDecision.APPROVED.value)
+            self.assertTrue(res["consultations"][0]["executed"])
+
+            updated = repo.get_agent(agent.agent_id)
+            assert updated is not None
+            self.assertLess(updated.cash_balance, 2000.0)
+            self.assertEqual(len(updated.positions), 1)
+            self.assertEqual(updated.trades_today, 1)
+
+            # Simulate severe loss exceeding max_drawdown_pct -> Chief auto-suspends
+            updated.positions[0].avg_cost = 100.0
+            updated.positions[0].quantity = 18.0
+            updated.cash_balance = 100.0
+            updated.peak_value = 2000.0
+            repo.save_agent(updated)
+
+            sup_events = engine.supervise_all_agents()
+            self.assertTrue(any(e.agent_id == agent.agent_id and e.event_type == "SUSPENDED_DRAWDOWN" for e in sup_events))
+            suspended = repo.get_agent(agent.agent_id)
+            assert suspended is not None
+            self.assertEqual(suspended.status, AgentStatus.SUSPENDED_BY_CHIEF)
+
+            # Suspended agent must not execute new trades
+            blocked_cycle = engine.run_cycle(agent_id=agent.agent_id)
+            self.assertEqual(blocked_cycle["consultations_count"], 0)
+
+            # Simulate anomaly trade frequency breach
+            agent2 = FundManagerAgent(
+                name="이상행동 테스트 매니저",
+                allocated_budget=2000.0,
+                cash_balance=2000.0,
+                total_value=2000.0,
+                peak_value=2000.0,
+                trades_today=99,
+            )
+            repo.save_agent(agent2)
+            chief = ChiefAgentConfig(anomaly_max_trades_per_day=5, auto_suspend_enabled=True)
+            repo.save_chief_config(chief)
+            sup_events2 = engine.supervise_all_agents()
+            self.assertTrue(any(e.agent_id == agent2.agent_id and e.event_type == "SUSPENDED_ANOMALY" for e in sup_events2))
+
+    def test_fund_manager_api_endpoints(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            settings = Settings(
+                MAPLE_HOME=home,
+                MAPLE_DRY_RUN=True,
+                MAPLE_LIVE_MARKET_DATA=False,
+                MAPLE_ALLOW_HOST_OLLAMA=False,
+            )
+            repo = InvestmentRepository(db_path=home / "fm_api.db", settings=settings)
+            app = create_app(settings=settings, repo=repo)
+            client = TestClient(app)
+
+            models_resp = client.get("/api/ai/models")
+            self.assertEqual(models_resp.status_code, 200)
+            self.assertEqual(len(models_resp.json()["providers"]), 4)
+
+            state_resp = client.get("/api/fund-managers")
+            self.assertEqual(state_resp.status_code, 200)
+            state_json = state_resp.json()
+            self.assertGreaterEqual(len(state_json["agents"]), 3)
+            self.assertIn("desk", state_json)
+            self.assertIn("firm_metrics", state_json)
+
+            # Verify PUT /api/fund-managers/desk persists institutional rules
+            desk_resp = client.put(
+                "/api/fund-managers/desk",
+                json={
+                    "firm_max_single_symbol_pct": 40.0,
+                    "firm_max_volatility_pct": 30.0,
+                    "max_firm_trades_per_day": 15,
+                    "prefer_limit_above_cad": 500.0,
+                },
+            )
+            self.assertEqual(desk_resp.status_code, 200)
+            self.assertEqual(desk_resp.json()["firm_max_single_symbol_pct"], 40.0)
+
+            create_resp = client.post(
+                "/api/fund-managers/agents",
+                json={
+                    "name": "USD 모멘텀 봇",
+                    "personality": "MOMENTUM_TREND",
+                    "budget_currency": "USD",
+                    "allocated_budget": 1200,
+                    "execution_policy": "HUMAN_FINAL_GATE",
+                },
+            )
+            self.assertEqual(create_resp.status_code, 200)
+            agt_id = create_resp.json()["agent_id"]
+
+            cycle_resp = client.post("/api/fund-managers/run-cycle", json={"agent_id": agt_id})
+            self.assertEqual(cycle_resp.status_code, 200)
+            c_data = cycle_resp.json()
+            self.assertEqual(c_data["consultations_count"], 1)
+            c0 = c_data["consultations"][0]
+            self.assertTrue(c0["analyst_pitch"])
+            self.assertEqual(c0["risk_verdict"], DeskVerdict.PASS.value)
+            self.assertIn(c0["compliance_verdict"], {DeskVerdict.PASS.value, DeskVerdict.WARN.value})
+            self.assertTrue(c0["trader_execution_plan"])
+
+            # Because policy was HUMAN_FINAL_GATE, a PENDING_APPROVAL proposal was queued
+            props = client.get("/api/orders/proposals").json()["items"]
+            self.assertTrue(any(p["status"] == "PENDING_APPROVAL" for p in props))
+
+            # Pause & delete agent
+            pause_resp = client.post(
+                f"/api/fund-managers/agents/{agt_id}/status",
+                json={"status": "PAUSED", "reason": "Test pause"},
+            )
+            self.assertEqual(pause_resp.status_code, 200)
+            self.assertEqual(pause_resp.json()["status"], "PAUSED")
+
+            del_resp = client.delete(f"/api/fund-managers/agents/{agt_id}")
+            self.assertEqual(del_resp.status_code, 200)
+
+    def test_independent_risk_and_compliance_veto_blocks_even_if_cio_approves(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            settings = Settings(MAPLE_HOME=home, MAPLE_DRY_RUN=True, MAPLE_LIVE_MARKET_DATA=False)
+            repo = InvestmentRepository(db_path=home / "veto.db", settings=settings)
+            orch = InvestmentOrchestrator(repo=repo, settings=settings)
+            engine = FundManagerEngine(repo=repo, orchestrator=orch)
+
+            agent = FundManagerAgent(
+                name="집중 투자 PM",
+                personality=AgentPersonality.CAD_TFSA_OPTIMIZER,
+                budget_currency=Currency.CAD,
+                allocated_budget=2000.0,
+                cash_balance=2000.0,
+                total_value=2000.0,
+                peak_value=2000.0,
+                max_single_trade_pct=45.0,
+                allowed_currencies=[Currency.CAD],
+            )
+            repo.save_agent(agent)
+
+            # 1. Risk Manager VETO: firm_max_single_symbol_pct set below single trade size (10%)
+            repo.save_desk_config(InstitutionalDeskConfig(firm_max_single_symbol_pct=10.0))
+            res1 = engine.run_cycle(agent_id=agent.agent_id)
+            c1 = res1["consultations"][0]
+            self.assertEqual(c1["chief_decision"], ChiefDecision.APPROVED.value)
+            self.assertEqual(c1["risk_verdict"], DeskVerdict.VETO.value)
+            self.assertFalse(c1["executed"])
+
+            # 2. Compliance Officer VETO: firm daily trade limit reached
+            agent_reloaded = repo.get_agent(agent.agent_id)
+            assert agent_reloaded is not None
+            agent_reloaded.trades_today = 2
+            agent_reloaded.max_daily_trades = 10
+            repo.save_agent(agent_reloaded)
+            repo.save_desk_config(
+                InstitutionalDeskConfig(firm_max_single_symbol_pct=60.0, max_firm_trades_per_day=2)
+            )
+            res2 = engine.run_cycle(agent_id=agent.agent_id)
+            c2 = res2["consultations"][0]
+            self.assertEqual(c2["chief_decision"], ChiefDecision.APPROVED.value)
+            self.assertEqual(c2["compliance_verdict"], DeskVerdict.VETO.value)
+            self.assertFalse(c2["executed"])
+
+
+if __name__ == "__main__":
+    unittest.main()

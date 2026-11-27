@@ -1,0 +1,515 @@
+"""Wealthsimple TFSA tradable universe and live Yahoo Finance v8 market data provider."""
+
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+import math
+import time
+from typing import Any
+
+import httpx
+
+from shared.config import Settings, get_settings
+from shared.schemas import AssetQuote, AssetType, Currency, MarketIndex
+
+
+_BASELINE_UNIVERSE: list[dict[str, Any]] = [
+    {
+        "symbol": "XEQT.TO",
+        "name": "iShares Core Equity ETF Portfolio",
+        "exchange": "TSX",
+        "asset_type": AssetType.ETF,
+        "currency": Currency.CAD,
+        "sector": "Global Equity ETF",
+        "price": 34.25,
+        "change_pct_1d": 0.62,
+        "change_pct_3m": 7.8,
+        "week52_low": 27.90,
+        "week52_high": 35.10,
+        "pe_ratio": 19.4,
+        "mer_pct": 0.20,
+        "dividend_yield_pct": 1.85,
+        "beta": 0.96,
+        "volatility_pct": 11.8,
+        "avg_volume_m": 1.45,
+        "tfsa_eligible": True,
+        "wealthsimple_tradable": True,
+        "bullish_catalysts": [
+            "글로벌 선진국·신흥국 주식 9,000여 종목에 CAD 단일 티커로 초분산 투자",
+            "연 보수(MER) 0.20%의 저비용 장기 복리 구조 및 리밸런싱 자동화",
+            "Wealthsimple CAD 거래 시 환전 수수료(1.5%) 없이 적립식 매수 가능",
+        ],
+        "bearish_catalysts": [
+            "주식 100% 비중으로 글로벌 증시 조정 시 단기 낙폭 확대 가능",
+            "미국·해외 기초자산 배당에 대한 내부 외국납부세액 일부 발생",
+        ],
+    },
+    {
+        "symbol": "VFV.TO",
+        "name": "Vanguard S&P 500 Index ETF (CAD)",
+        "exchange": "TSX",
+        "asset_type": AssetType.ETF,
+        "currency": Currency.CAD,
+        "sector": "US Broad Equity ETF",
+        "price": 144.80,
+        "change_pct_1d": 0.74,
+        "change_pct_3m": 9.4,
+        "week52_low": 112.40,
+        "week52_high": 147.90,
+        "pe_ratio": 24.8,
+        "mer_pct": 0.09,
+        "dividend_yield_pct": 1.12,
+        "beta": 1.02,
+        "volatility_pct": 13.4,
+        "avg_volume_m": 1.12,
+        "tfsa_eligible": True,
+        "wealthsimple_tradable": True,
+        "bullish_catalysts": [
+            "미국 대형 우량주(S&P 500) 기업 이익 성장세 및 AI 생산성 수혜",
+            "MER 0.09% 업계 최저 수준 비용 및 TSX 상장 CAD 거래로 환전 수수료 절감",
+            "USD/CAD 강세 구간에서 비환헤지 환노출 방어 효과",
+        ],
+        "bearish_catalysts": [
+            "빅테크 상위 종목 집중도 심화에 따른 밸류에이션 부담",
+            "TFSA 내 미국 배당금 15% 원천징수세는 ETF 내부에서 차감(환급 불가)",
+        ],
+    },
+    {
+        "symbol": "ZEB.TO",
+        "name": "BMO Equal Weight Banks Index ETF",
+        "exchange": "TSX",
+        "asset_type": AssetType.ETF,
+        "currency": Currency.CAD,
+        "sector": "Canadian Financials ETF",
+        "price": 41.60,
+        "change_pct_1d": 0.38,
+        "change_pct_3m": 11.2,
+        "week52_low": 33.10,
+        "week52_high": 42.40,
+        "pe_ratio": 12.6,
+        "mer_pct": 0.28,
+        "dividend_yield_pct": 4.25,
+        "beta": 0.88,
+        "volatility_pct": 12.1,
+        "avg_volume_m": 0.92,
+        "tfsa_eligible": True,
+        "wealthsimple_tradable": True,
+        "bullish_catalysts": [
+            "캐나다 6대 대형 은행 동일가중 분산 및 4%대 세금 면제(TFSA) 배당 수익",
+            "캐나다 중앙은행(BoC) 금리 완화 기조에 따른 순이자마진·대출 건전성 개선 기대",
+            "캐나다 상장 CAD 배당으로 15% 미국 원천징수세 부담 없음",
+        ],
+        "bearish_catalysts": [
+            "캐나다 가계 부채 및 모기지 갱신 리스크에 따른 대손충당금 확대 우려",
+            "금융 단일 섹터 집중으로 성장주 강세장에서 상대 수익률 둔화 가능",
+        ],
+    },
+    {
+        "symbol": "XEI.TO",
+        "name": "iShares S&P/TSX Composite High Dividend Index ETF",
+        "exchange": "TSX",
+        "asset_type": AssetType.ETF,
+        "currency": Currency.CAD,
+        "sector": "Canadian Dividend ETF",
+        "price": 28.95,
+        "change_pct_1d": 0.21,
+        "change_pct_3m": 6.9,
+        "week52_low": 24.10,
+        "week52_high": 29.40,
+        "pe_ratio": 13.8,
+        "mer_pct": 0.22,
+        "dividend_yield_pct": 5.15,
+        "beta": 0.81,
+        "volatility_pct": 10.6,
+        "avg_volume_m": 0.78,
+        "tfsa_eligible": True,
+        "wealthsimple_tradable": True,
+        "bullish_catalysts": [
+            "월배당(5%대) 캐나다 에너지·유틸리티·금융 우량주로 TFSA 현금흐름 극대화",
+            "CAD 상장·CAD 배당으로 환전 수수료 및 해외 원천징수세 제로",
+            "낮은 베타(0.81)로 변동성 장세에서 방어적 완충 역할",
+        ],
+        "bearish_catalysts": [
+            "원유·천연가스 가격 변동성에 따른 에너지 섹터 실적 민감도",
+            "고금리 장기화 시 배당주 상대 매력도 약화 가능성",
+        ],
+    },
+    {
+        "symbol": "CASH.TO",
+        "name": "Global X High Interest Savings ETF",
+        "exchange": "TSX",
+        "asset_type": AssetType.FUND,
+        "currency": Currency.CAD,
+        "sector": "Money Market / Cash Fund",
+        "price": 50.08,
+        "change_pct_1d": 0.02,
+        "change_pct_3m": 0.95,
+        "week52_low": 50.00,
+        "week52_high": 50.22,
+        "pe_ratio": None,
+        "mer_pct": 0.11,
+        "dividend_yield_pct": 3.45,
+        "beta": 0.02,
+        "volatility_pct": 0.6,
+        "avg_volume_m": 1.85,
+        "tfsa_eligible": True,
+        "wealthsimple_tradable": True,
+        "bullish_catalysts": [
+            "TFSA 내 대기 현금 파킹에 최적화된 초저변동성 월분배 현금성 펀드",
+            "CAD 시중은행 예치 구조로 원금 변동 리스크 극소화",
+        ],
+        "bearish_catalysts": [
+            "BoC 기준금리 인하 시 월 분배금 수익률 점진적 하락",
+            "인플레이션 및 주식 강세장에서 자본 차익 기회 제한",
+        ],
+    },
+    {
+        "symbol": "RY.TO",
+        "name": "Royal Bank of Canada",
+        "exchange": "TSX",
+        "asset_type": AssetType.STOCK,
+        "currency": Currency.CAD,
+        "sector": "Financials",
+        "price": 173.40,
+        "change_pct_1d": 0.45,
+        "change_pct_3m": 10.1,
+        "week52_low": 131.20,
+        "week52_high": 176.80,
+        "pe_ratio": 14.3,
+        "mer_pct": None,
+        "dividend_yield_pct": 3.35,
+        "beta": 0.85,
+        "volatility_pct": 13.8,
+        "avg_volume_m": 3.10,
+        "tfsa_eligible": True,
+        "wealthsimple_tradable": True,
+        "bullish_catalysts": [
+            "캐나다 시가총액 1위 은행의 탄탄한 자본비율(CET1) 및 HSBC 캐나다 인수 시너지",
+            "꾸준한 배당 성장 이력과 TFSA 비과세 복리 수혜",
+        ],
+        "bearish_catalysts": [
+            "단기 주가 52주 신고가 부근 도달에 따른 차익실현 매물 출회 가능",
+            "캐나다 부동산·상업용 모기지 연체율 상승 리스크",
+        ],
+    },
+    {
+        "symbol": "SHOP.TO",
+        "name": "Shopify Inc.",
+        "exchange": "TSX",
+        "asset_type": AssetType.STOCK,
+        "currency": Currency.CAD,
+        "sector": "Information Technology",
+        "price": 152.30,
+        "change_pct_1d": 1.65,
+        "change_pct_3m": 22.4,
+        "week52_low": 71.50,
+        "week52_high": 158.90,
+        "pe_ratio": 78.5,
+        "mer_pct": None,
+        "dividend_yield_pct": 0.0,
+        "beta": 1.68,
+        "volatility_pct": 36.2,
+        "avg_volume_m": 2.40,
+        "tfsa_eligible": True,
+        "wealthsimple_tradable": True,
+        "bullish_catalysts": [
+            "글로벌 이커머스 거래액(GMV) 및 B2B 엔터프라이즈 고객 유입 가속",
+            "물류 사업 매각 이후 잉여현금흐름(FCF) 마진 구조적 개선",
+            "TSX 상장 CAD 주식으로 환전 수수료 없이 고성장 테크 익스포저 확보",
+        ],
+        "bearish_catalysts": [
+            "높은 PER 밸류에이션으로 금리 반등 또는 가이던스 둔화 시 급락 위험",
+            "높은 변동성으로 보수적 TFSA 계좌에는 비중 조절 필수",
+        ],
+    },
+    {
+        "symbol": "NVDA",
+        "name": "NVIDIA Corporation",
+        "exchange": "NASDAQ",
+        "asset_type": AssetType.STOCK,
+        "currency": Currency.USD,
+        "sector": "Semiconductors / AI",
+        "price": 138.60,
+        "change_pct_1d": 1.85,
+        "change_pct_3m": 16.5,
+        "week52_low": 66.20,
+        "week52_high": 149.70,
+        "pe_ratio": 46.2,
+        "mer_pct": None,
+        "dividend_yield_pct": 0.03,
+        "beta": 1.62,
+        "volatility_pct": 38.5,
+        "avg_volume_m": 240.0,
+        "tfsa_eligible": True,
+        "wealthsimple_tradable": True,
+        "bullish_catalysts": [
+            "차세대 AI GPU(Blackwell/Rubin) 데이터센터 수요 지속 및 CUDA 생태계 해자",
+            "배당수익률이 0.03%로 극히 낮아 TFSA 내 미국 배당 원천징수 손실 미미",
+        ],
+        "bearish_catalysts": [
+            "빅테크 자체 칩(ASIC) 개발 경쟁 및 수출 규제 리스크",
+            "Wealthsimple USD 계좌 미보유 시 1.5% 환전 수수료 발생 및 높은 변동성",
+        ],
+    },
+    {
+        "symbol": "QQQM",
+        "name": "Invesco NASDAQ 100 ETF",
+        "exchange": "NASDAQ",
+        "asset_type": AssetType.ETF,
+        "currency": Currency.USD,
+        "sector": "US Tech / Growth ETF",
+        "price": 211.40,
+        "change_pct_1d": 0.92,
+        "change_pct_3m": 10.4,
+        "week52_low": 164.30,
+        "week52_high": 215.20,
+        "pe_ratio": 29.5,
+        "mer_pct": 0.15,
+        "dividend_yield_pct": 0.58,
+        "beta": 1.18,
+        "volatility_pct": 18.2,
+        "avg_volume_m": 2.90,
+        "tfsa_eligible": True,
+        "wealthsimple_tradable": True,
+        "bullish_catalysts": [
+            "QQQ 대비 낮은 보수(0.15%)로 미국 나스닥100 혁신 기업 장기 보유 적합",
+            "낮은 배당수익률(0.58%)로 TFSA 내 자본 이득 비과세 극대화 전략과 부합",
+        ],
+        "bearish_catalysts": [
+            "USD 매수 시 Wealthsimple 1.5% 환전 수수료(USD 계좌 없을 경우) 발생",
+            "미국 상장 ETF 배당금 15% 원천징수세 적용",
+        ],
+    },
+    {
+        "symbol": "MSFT",
+        "name": "Microsoft Corporation",
+        "exchange": "NASDAQ",
+        "asset_type": AssetType.STOCK,
+        "currency": Currency.USD,
+        "sector": "Cloud & Enterprise AI",
+        "price": 428.50,
+        "change_pct_1d": 0.55,
+        "change_pct_3m": 5.2,
+        "week52_low": 366.50,
+        "week52_high": 468.35,
+        "pe_ratio": 33.8,
+        "mer_pct": None,
+        "dividend_yield_pct": 0.78,
+        "beta": 0.94,
+        "volatility_pct": 19.4,
+        "avg_volume_m": 19.5,
+        "tfsa_eligible": True,
+        "wealthsimple_tradable": True,
+        "bullish_catalysts": [
+            "Azure 클라우드 성장 및 엔터프라이즈 Copilot 구독 수익 확대",
+            "AAA 신용등급과 견조한 영업현금흐름을 갖춘 핵심 우량주",
+        ],
+        "bearish_catalysts": [
+            "AI 데이터센터 대규모 설비투자(CapEx) 증가로 단기 마진 압박 우려",
+            "USD 거래 환전 비용(1.5%) 및 배당금 15% 미국 원천징수 적용",
+        ],
+    },
+    {
+        "symbol": "TDB902",
+        "name": "TD US Index Fund - Series e (Mutual Fund Reference)",
+        "exchange": "FUNDSERV",
+        "asset_type": AssetType.FUND,
+        "currency": Currency.CAD,
+        "sector": "Index Mutual Fund",
+        "price": 141.20,
+        "change_pct_1d": 0.52,
+        "change_pct_3m": 8.9,
+        "week52_low": 110.80,
+        "week52_high": 144.00,
+        "pe_ratio": 24.8,
+        "mer_pct": 0.28,
+        "dividend_yield_pct": 1.05,
+        "beta": 1.01,
+        "volatility_pct": 13.5,
+        "avg_volume_m": 0.15,
+        "tfsa_eligible": True,
+        "wealthsimple_tradable": False,
+        "bullish_catalysts": [
+            "저비용 미국 S&P 500 인덱스 펀드 트랙레코드 보유",
+        ],
+        "bearish_catalysts": [
+            "전통 은행 계열 뮤추얼펀드(FundSERV)로 Wealthsimple 직접 거래 미지원(대신 VFV.TO 권장)",
+        ],
+    },
+]
+
+_BASELINE_INDICES: list[MarketIndex] = [
+    MarketIndex(symbol="^GSPTSE", name="S&P/TSX Composite", value=25412.60, change_pct=0.44, currency="CAD"),
+    MarketIndex(symbol="^GSPC", name="S&P 500", value=6018.35, change_pct=0.68, currency="USD"),
+    MarketIndex(symbol="^IXIC", name="NASDAQ Composite", value=19184.20, change_pct=0.95, currency="USD"),
+    MarketIndex(symbol="^VIX", name="CBOE Volatility (VIX)", value=14.65, change_pct=-3.10, currency="PTS"),
+    MarketIndex(symbol="CAD=X", name="USD/CAD 환율", value=1.395, change_pct=-0.12, currency="CAD"),
+]
+
+
+class MarketDataProvider:
+    """Provides live Yahoo Finance quotes/indices with deterministic baseline fallback."""
+
+    _TTL_SECONDS = 30.0
+    _YAHOO_CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range=3mo&interval=1d"
+    _HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; MapleFolio/0.1)"}
+
+    def __init__(
+        self,
+        settings: Settings | None = None,
+        http_client: httpx.Client | None = None,
+    ) -> None:
+        self.settings = settings or get_settings()
+        self._http_client = http_client
+        self._quote_cache: dict[str, tuple[float, dict[str, float]]] = {}
+        self.last_data_source: str = "BASELINE"
+
+    def clear_cache(self) -> None:
+        """Clear in-memory Yahoo Finance quote cache."""
+        self._quote_cache.clear()
+
+    def _fetch_yahoo_chart(self, symbol: str) -> dict[str, float] | None:
+        """Fetch 3-month daily chart from Yahoo Finance v8 API and compute live metrics."""
+        now = time.monotonic()
+        cached = self._quote_cache.get(symbol)
+        if cached and (now - cached[0]) < self._TTL_SECONDS:
+            return cached[1]
+
+        url = self._YAHOO_CHART_URL.format(symbol=symbol)
+        try:
+            if self._http_client is not None:
+                resp = self._http_client.get(url, headers=self._HEADERS, timeout=6.0)
+            else:
+                with httpx.Client(timeout=6.0, follow_redirects=True) as client:
+                    resp = client.get(url, headers=self._HEADERS)
+            if resp.status_code != 200:
+                return None
+            payload = resp.json()
+            results = payload.get("chart", {}).get("result") or []
+            if not results:
+                return None
+            result = results[0]
+            meta = result.get("meta") or {}
+            closes_raw = (result.get("indicators", {}).get("quote") or [{}])[0].get("close") or []
+            closes = [float(c) for c in closes_raw if c is not None and float(c) > 0]
+
+            price = float(meta.get("regularMarketPrice") or (closes[-1] if closes else 0.0))
+            if price <= 0.0:
+                return None
+
+            prev_close = float(
+                meta.get("chartPreviousClose")
+                or meta.get("previousClose")
+                or (closes[-2] if len(closes) >= 2 else price)
+            )
+            one_day_ref = float(meta.get("previousClose") or (closes[-2] if len(closes) >= 2 else prev_close))
+            change_1d = ((price - one_day_ref) / one_day_ref * 100.0) if one_day_ref > 0 else 0.0
+            three_mo_ref = closes[0] if closes else prev_close
+            change_3m = ((price - three_mo_ref) / three_mo_ref * 100.0) if three_mo_ref > 0 else 0.0
+
+            w52_high = float(meta.get("fiftyTwoWeekHigh") or (max(closes) if closes else price))
+            w52_low = float(meta.get("fiftyTwoWeekLow") or (min(closes) if closes else price))
+
+            vol_pct = 15.0
+            if len(closes) >= 5:
+                rets = [
+                    (closes[i] - closes[i - 1]) / closes[i - 1]
+                    for i in range(1, len(closes))
+                    if closes[i - 1] > 0
+                ]
+                if len(rets) >= 2:
+                    mean_r = sum(rets) / len(rets)
+                    var = sum((r - mean_r) ** 2 for r in rets) / (len(rets) - 1)
+                    vol_pct = round(math.sqrt(var) * math.sqrt(252.0) * 100.0, 2)
+
+            metrics = {
+                "price": round(price, 4),
+                "change_pct_1d": round(change_1d, 2),
+                "change_pct_3m": round(change_3m, 2),
+                "week52_low": round(min(w52_low, price), 4),
+                "week52_high": round(max(w52_high, price), 4),
+                "volatility_pct": max(0.3, vol_pct),
+            }
+            self._quote_cache[symbol] = (now, metrics)
+            return metrics
+        except Exception:
+            return None
+
+    def get_usd_cad_rate(self) -> float:
+        """Return live USD/CAD exchange rate, falling back to baseline 1.395."""
+        if self.settings.live_market_data:
+            live = self._fetch_yahoo_chart("CAD=X")
+            if live and live["price"] > 0:
+                return round(live["price"], 4)
+        return 1.395
+
+    def list_indices(self) -> list[MarketIndex]:
+        """Return major North American indices and USD/CAD FX quote."""
+        if not self.settings.live_market_data:
+            return [idx.model_copy() for idx in _BASELINE_INDICES]
+
+        symbols = [idx.symbol for idx in _BASELINE_INDICES]
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            fetched = dict(zip(symbols, pool.map(self._fetch_yahoo_chart, symbols)))
+
+        live_hits = 0
+        out: list[MarketIndex] = []
+        for idx in _BASELINE_INDICES:
+            copy = idx.model_copy()
+            live = fetched.get(idx.symbol)
+            if live:
+                live_hits += 1
+                copy.value = round(live["price"], 3 if idx.symbol == "CAD=X" else 2)
+                copy.change_pct = live["change_pct_1d"]
+            out.append(copy)
+        if live_hits > 0:
+            self.last_data_source = "LIVE_YAHOO"
+        return out
+
+    def list_universe(self) -> list[AssetQuote]:
+        """Return all tracked stocks, ETFs, and funds enriched with live Yahoo quotes."""
+        if not self.settings.live_market_data:
+            self.last_data_source = "BASELINE"
+            return [AssetQuote.model_validate(item) for item in _BASELINE_UNIVERSE]
+
+        tradable_symbols = [
+            item["symbol"] for item in _BASELINE_UNIVERSE if item.get("wealthsimple_tradable", True)
+        ]
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            fetched = dict(zip(tradable_symbols, pool.map(self._fetch_yahoo_chart, tradable_symbols)))
+
+        live_hits = 0
+        quotes: list[AssetQuote] = []
+        for raw in _BASELINE_UNIVERSE:
+            data = dict(raw)
+            live = fetched.get(data["symbol"])
+            if live:
+                live_hits += 1
+                data["price"] = live["price"]
+                data["change_pct_1d"] = live["change_pct_1d"]
+                data["change_pct_3m"] = live["change_pct_3m"]
+                data["week52_low"] = live["week52_low"]
+                data["week52_high"] = live["week52_high"]
+                data["volatility_pct"] = live["volatility_pct"]
+            quotes.append(AssetQuote.model_validate(data))
+
+        self.last_data_source = "LIVE_YAHOO" if live_hits > 0 else "BASELINE_FALLBACK"
+        return quotes
+
+    def get_quote(self, symbol: str) -> AssetQuote | None:
+        """Look up a single security quote by symbol, refreshing live price when enabled."""
+        target = symbol.strip().upper()
+        for raw in _BASELINE_UNIVERSE:
+            if raw["symbol"] == target:
+                data = dict(raw)
+                if self.settings.live_market_data and data.get("wealthsimple_tradable", True):
+                    live = self._fetch_yahoo_chart(target)
+                    if live:
+                        data["price"] = live["price"]
+                        data["change_pct_1d"] = live["change_pct_1d"]
+                        data["change_pct_3m"] = live["change_pct_3m"]
+                        data["week52_low"] = live["week52_low"]
+                        data["week52_high"] = live["week52_high"]
+                        data["volatility_pct"] = live["volatility_pct"]
+                return AssetQuote.model_validate(data)
+        return None

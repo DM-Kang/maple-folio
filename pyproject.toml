@@ -1,0 +1,8 @@
+[project]
+name = "maple-folio"
+version = "0.1.0"
+description = "Canadian Wealthsimple TFSA investment recommendation, market intelligence, TFSA guardrail, and approval-gated execution manager."
+requires-python = ">=3.11"
+
+[tool.unittest]
+start-directory = "tests"

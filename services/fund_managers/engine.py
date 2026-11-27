@@ -1,0 +1,931 @@
+"""Hierarchical Fund Manager Engine with Chief supervision, consultation, and budget execution."""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+from services.api.orchestrator import InvestmentOrchestrator, ProposalError
+from services.recommender.model_sync import AIModelRegistry
+from shared.schemas import (
+    AgentConsultationRecord,
+    AgentExecutionPolicy,
+    AgentPersonality,
+    AgentPosition,
+    AgentStatus,
+    AssetType,
+    AuditLogEntry,
+    ChiefAgentConfig,
+    ChiefDecision,
+    ChiefStrictness,
+    ChiefSupervisionEvent,
+    Currency,
+    DeskVerdict,
+    FundManagerAgent,
+    InstitutionalDeskConfig,
+    MarketOverview,
+    MarketRegime,
+    OrderSide,
+    Recommendation,
+    utc_now,
+)
+from shared.storage import InvestmentRepository
+
+
+PERSONALITY_CATALOG: list[dict[str, str]] = [
+    {
+        "code": AgentPersonality.CONSERVATIVE.value,
+        "label": "안정형 (Conservative)",
+        "description": "원금 방어와 저변동성 ETF·현금성 펀드 우선, 하락장 비중 축소",
+    },
+    {
+        "code": AgentPersonality.BALANCED.value,
+        "label": "균형형 (Balanced)",
+        "description": "글로벌 인덱스 ETF 코어 + 우량 배당/성장주 균형 배분",
+    },
+    {
+        "code": AgentPersonality.AGGRESSIVE.value,
+        "label": "공격적 성장형 (Aggressive)",
+        "description": "고모멘텀·AI/테크 성장주 중심의 적극적 수익 추구",
+    },
+    {
+        "code": AgentPersonality.INCOME_DIVIDEND.value,
+        "label": "배당·인컴 추구형 (Income & Dividend)",
+        "description": "고배당 CAD ETF·은행주 중심 현금흐름 극대화(원천징수 최소화)",
+    },
+    {
+        "code": AgentPersonality.VALUE_CONTRARIAN.value,
+        "label": "가치·역발상형 (Value Contrarian)",
+        "description": "펀더멘털 대비 저평가·과매도 우량주 분할 매집",
+    },
+    {
+        "code": AgentPersonality.MOMENTUM_TREND.value,
+        "label": "모멘텀 추세추종형 (Momentum Trend)",
+        "description": "강세 섹터·기술적 추세 상위 종목 집중 추적",
+    },
+    {
+        "code": AgentPersonality.DEFENSIVE_HEDGE.value,
+        "label": "방어·헤지형 (Defensive Hedge)",
+        "description": "RISK-OFF 시 CASH.TO·저베타 방어 자산 비중 자동 확대",
+    },
+    {
+        "code": AgentPersonality.CAD_TFSA_OPTIMIZER.value,
+        "label": "CAD TFSA 절세최적화형 (CAD Optimizer)",
+        "description": "환전수수료 0% 및 미국 배당 원천징수 없는 CAD 상장 티커 집중",
+    },
+]
+
+
+class FundManagerEngine:
+    """Coordinates Chief CIO supervision, subordinate consultations, and budget execution."""
+
+    def __init__(
+        self,
+        repo: InvestmentRepository,
+        orchestrator: InvestmentOrchestrator,
+        model_registry: AIModelRegistry | None = None,
+    ) -> None:
+        self.repo = repo
+        self.orchestrator = orchestrator
+        self.model_registry = model_registry or AIModelRegistry(settings=orchestrator.settings)
+
+    def ensure_default_team(self) -> list[FundManagerAgent]:
+        """Seed 3 starter subordinate agents when none exist yet."""
+        existing = self.repo.list_agents()
+        if existing:
+            return existing
+        starters = [
+            FundManagerAgent(
+                name="코어 안정 매니저",
+                personality=AgentPersonality.CONSERVATIVE,
+                budget_currency=Currency.CAD,
+                allocated_budget=3000.0,
+                cash_balance=3000.0,
+                total_value=3000.0,
+                peak_value=3000.0,
+                max_drawdown_pct=8.0,
+                max_single_trade_pct=35.0,
+                min_recommendation_score=64.0,
+                allowed_asset_types=[AssetType.ETF, AssetType.FUND],
+                allowed_currencies=[Currency.CAD],
+                execution_policy=AgentExecutionPolicy.PAPER_AUTONOMOUS,
+                custom_instructions="XEQT.TO, VFV.TO, CASH.TO 중심의 저비용 CAD 분산 운용",
+            ),
+            FundManagerAgent(
+                name="캐나다 배당 인컴 매니저",
+                personality=AgentPersonality.INCOME_DIVIDEND,
+                budget_currency=Currency.CAD,
+                allocated_budget=2500.0,
+                cash_balance=2500.0,
+                total_value=2500.0,
+                peak_value=2500.0,
+                max_drawdown_pct=10.0,
+                max_single_trade_pct=40.0,
+                min_recommendation_score=60.0,
+                allowed_asset_types=[AssetType.ETF, AssetType.STOCK],
+                allowed_currencies=[Currency.CAD],
+                execution_policy=AgentExecutionPolicy.PAPER_AUTONOMOUS,
+                custom_instructions="ZEB.TO, XEI.TO, RY.TO 등 비과세 CAD 배당 자산 선호",
+            ),
+            FundManagerAgent(
+                name="북미 성장 추구 매니저",
+                personality=AgentPersonality.AGGRESSIVE,
+                budget_currency=Currency.USD,
+                allocated_budget=1500.0,
+                cash_balance=1500.0,
+                total_value=1500.0,
+                peak_value=1500.0,
+                max_drawdown_pct=15.0,
+                max_single_trade_pct=40.0,
+                min_recommendation_score=58.0,
+                allowed_asset_types=[AssetType.STOCK, AssetType.ETF],
+                allowed_currencies=[Currency.USD, Currency.CAD],
+                execution_policy=AgentExecutionPolicy.PAPER_AUTONOMOUS,
+                custom_instructions="NVDA, QQQM, MSFT, SHOP.TO 등 고성장 모멘텀 종목 집중",
+            ),
+        ]
+        for agent in starters:
+            self.repo.save_agent(agent)
+        return self.repo.list_agents()
+
+    def _quote_price_in_currency(
+        self,
+        price: float,
+        asset_currency: Currency,
+        target_currency: Currency,
+        usd_cad_rate: float,
+    ) -> float:
+        if asset_currency == target_currency:
+            return price
+        if asset_currency == Currency.USD and target_currency == Currency.CAD:
+            return price * usd_cad_rate
+        return price / max(usd_cad_rate, 0.01)
+
+    def mark_to_market(self, agent: FundManagerAgent, usd_cad_rate: float) -> FundManagerAgent:
+        """Recalculate live market values, total equity, return %, and drawdown %."""
+        positions_val_in_budget = 0.0
+        unrealized_in_budget = 0.0
+        for pos in agent.positions:
+            quote = self.orchestrator.market_provider.get_quote(pos.symbol)
+            if quote:
+                pos.market_price = quote.price
+            pos.market_value = round(pos.quantity * pos.market_price, 2)
+            pos.unrealized_pnl = round((pos.market_price - pos.avg_cost) * pos.quantity, 2)
+
+            positions_val_in_budget += self._quote_price_in_currency(
+                pos.market_value, pos.currency, agent.budget_currency, usd_cad_rate
+            )
+            unrealized_in_budget += self._quote_price_in_currency(
+                pos.unrealized_pnl, pos.currency, agent.budget_currency, usd_cad_rate
+            )
+
+        total_val = round(agent.cash_balance + positions_val_in_budget, 2)
+        agent.unrealized_pnl = round(unrealized_in_budget, 2)
+        agent.total_value = total_val
+        agent.peak_value = round(max(agent.peak_value, total_val, agent.allocated_budget), 2)
+        agent.return_pct = (
+            round(((total_val - agent.allocated_budget) / agent.allocated_budget) * 100.0, 2)
+            if agent.allocated_budget > 0
+            else 0.0
+        )
+        agent.drawdown_pct = (
+            round(max(0.0, (agent.peak_value - total_val) / agent.peak_value * 100.0), 2)
+            if agent.peak_value > 0
+            else 0.0
+        )
+        return agent
+
+    def supervise_agent(
+        self,
+        agent: FundManagerAgent,
+        chief: ChiefAgentConfig,
+        usd_cad_rate: float,
+    ) -> list[ChiefSupervisionEvent]:
+        """Mark-to-market agent and suspend immediately if drawdown or anomaly rules trigger."""
+        events: list[ChiefSupervisionEvent] = []
+        self.mark_to_market(agent, usd_cad_rate)
+
+        if chief.auto_suspend_enabled and agent.status == AgentStatus.ACTIVE:
+            dd_limit = min(agent.max_drawdown_pct, chief.global_max_drawdown_pct)
+            suspend_type = ""
+            reason = ""
+
+            if agent.drawdown_pct >= dd_limit:
+                suspend_type = "SUSPENDED_DRAWDOWN"
+                reason = (
+                    f"최대 허용 손실폭 초과: 현재 낙폭 {agent.drawdown_pct:.1f}% "
+                    f"(한도 {dd_limit:.1f}%, 평가액 {agent.total_value:,.2f} {agent.budget_currency.value})"
+                )
+            elif agent.trades_today > chief.anomaly_max_trades_per_day:
+                suspend_type = "SUSPENDED_ANOMALY"
+                reason = (
+                    f"이상 고빈도 매매 감지: 금일 거래 {agent.trades_today}회 "
+                    f"(대장 상한 {chief.anomaly_max_trades_per_day}회)"
+                )
+            elif agent.consecutive_rejections >= chief.anomaly_max_rejections_streak:
+                suspend_type = "SUSPENDED_ANOMALY"
+                reason = (
+                    f"연속 반려 이상 행동 감지: 대장 반려 {agent.consecutive_rejections}회 누적 "
+                    f"(한도 {chief.anomaly_max_rejections_streak}회)"
+                )
+            elif agent.cash_balance < -0.01:
+                suspend_type = "SUSPENDED_BUDGET_BREACH"
+                reason = f"할당 예산 초과(현금 잔고 {agent.cash_balance:,.2f} {agent.budget_currency.value})"
+
+            if suspend_type:
+                agent.status = AgentStatus.SUSPENDED_BY_CHIEF
+                agent.suspended_reason = reason
+                evt = ChiefSupervisionEvent(
+                    agent_id=agent.agent_id,
+                    agent_name=agent.name,
+                    event_type=suspend_type,
+                    reason=reason,
+                    metrics={
+                        "drawdown_pct": agent.drawdown_pct,
+                        "return_pct": agent.return_pct,
+                        "trades_today": agent.trades_today,
+                        "consecutive_rejections": agent.consecutive_rejections,
+                    },
+                )
+                self.repo.save_supervision_event(evt)
+                self.repo.append_audit_log(
+                    AuditLogEntry(
+                        event_type=suspend_type,
+                        symbol=agent.name,
+                        summary=f"[대장 감시 중지] {agent.name}: {reason}",
+                        details=evt.metrics,
+                    )
+                )
+                events.append(evt)
+
+        self.repo.save_agent(agent)
+        return events
+
+    def supervise_all_agents(self) -> list[ChiefSupervisionEvent]:
+        """Supervise every subordinate fund manager agent."""
+        self.ensure_default_team()
+        chief = self.repo.get_chief_config()
+        usd_cad = self.orchestrator.market_provider.get_usd_cad_rate()
+        all_events: list[ChiefSupervisionEvent] = []
+        for agent in self.repo.list_agents():
+            all_events.extend(self.supervise_agent(agent, chief, usd_cad))
+        return all_events
+
+    def _personality_adjusted_score(self, agent: FundManagerAgent, rec: Recommendation) -> float:
+        """Tilt recommendation score according to the agent's investment personality."""
+        s = rec.score
+        p = agent.personality
+        if p == AgentPersonality.CONSERVATIVE:
+            s += (rec.breakdown.risk_quality - 60.0) * 0.35
+            if rec.asset_type in {AssetType.ETF, AssetType.FUND}:
+                s += 6.0
+        elif p == AgentPersonality.AGGRESSIVE:
+            s += (rec.breakdown.technical - 60.0) * 0.45
+            if rec.asset_type == AssetType.STOCK:
+                s += 5.0
+        elif p == AgentPersonality.INCOME_DIVIDEND:
+            s += rec.dividend_yield_pct * 3.0
+            if rec.us_withholding_tax_applies:
+                s -= 8.0
+        elif p == AgentPersonality.VALUE_CONTRARIAN:
+            s += (rec.breakdown.fundamental - 60.0) * 0.45
+        elif p == AgentPersonality.MOMENTUM_TREND:
+            s += (rec.breakdown.technical - 60.0) * 0.50
+        elif p == AgentPersonality.DEFENSIVE_HEDGE:
+            if rec.symbol == "CASH.TO" or rec.breakdown.risk_quality >= 75.0:
+                s += 14.0
+        elif p == AgentPersonality.CAD_TFSA_OPTIMIZER:
+            if rec.currency == Currency.CAD:
+                s += 12.0
+            else:
+                s -= 15.0
+        return round(max(0.0, min(100.0, s)), 1)
+
+    def decide_for_agent(
+        self,
+        agent: FundManagerAgent,
+        overview: MarketOverview,
+        recs: list[Recommendation],
+        usd_cad_rate: float,
+    ) -> dict[str, Any] | None:
+        """Let a subordinate agent autonomously pick a BUY or SELL candidate within its budget."""
+        rec_map = {r.symbol: r for r in recs}
+
+        # 1. Check existing holdings for SELL / profit-taking / stop-loss / RISK_OFF trim
+        for pos in agent.positions:
+            rec = rec_map.get(pos.symbol)
+            pnl_pct = ((pos.market_price - pos.avg_cost) / pos.avg_cost * 100.0) if pos.avg_cost > 0 else 0.0
+            should_sell = False
+            reason_tag = ""
+            if pnl_pct <= -max(6.0, agent.max_drawdown_pct * 0.8):
+                should_sell = True
+                reason_tag = f"손절 리스크 관리(평가손익 {pnl_pct:.1f}%)"
+            elif pnl_pct >= 18.0 and agent.personality != AgentPersonality.AGGRESSIVE:
+                should_sell = True
+                reason_tag = f"목표 수익 실현(평가수익 {pnl_pct:.1f}%)"
+            elif overview.regime == MarketRegime.RISK_OFF and agent.personality in {
+                AgentPersonality.CONSERVATIVE,
+                AgentPersonality.DEFENSIVE_HEDGE,
+            } and pos.symbol != "CASH.TO":
+                should_sell = True
+                reason_tag = "RISK-OFF 국면 방어적 비중 축소"
+            elif rec and rec.score < 42.0:
+                should_sell = True
+                reason_tag = f"추천도 하락({rec.score:.1f}%)"
+
+            if should_sell and pos.quantity >= 1.0:
+                sell_qty = max(1.0, float(math.floor(pos.quantity * 0.5)))
+                sell_qty = min(sell_qty, pos.quantity)
+                est_cost = round(
+                    self._quote_price_in_currency(
+                        sell_qty * pos.market_price, pos.currency, agent.budget_currency, usd_cad_rate
+                    ),
+                    2,
+                )
+                rationale = self._build_agent_rationale(
+                    agent, pos.symbol, OrderSide.SELL, sell_qty, rec, overview, reason_tag
+                )
+                return {
+                    "symbol": pos.symbol,
+                    "name": pos.name,
+                    "asset_type": pos.asset_type,
+                    "side": OrderSide.SELL,
+                    "quantity": sell_qty,
+                    "estimated_price": pos.market_price,
+                    "currency": pos.currency,
+                    "estimated_cost_in_budget": est_cost,
+                    "rec": rec,
+                    "rationale": rationale,
+                }
+
+        # 2. Evaluate BUY candidates within allowed universe and budget
+        candidates: list[tuple[float, Recommendation]] = []
+        for rec in recs:
+            if not rec.tfsa_eligible or not rec.wealthsimple_tradable:
+                continue
+            if rec.asset_type not in agent.allowed_asset_types:
+                continue
+            if rec.currency not in agent.allowed_currencies:
+                continue
+            adj = self._personality_adjusted_score(agent, rec)
+            if adj >= agent.min_recommendation_score:
+                candidates.append((adj, rec))
+
+        candidates.sort(key=lambda pair: pair[0], reverse=True)
+        if not candidates:
+            return None
+
+        max_trade_budget = min(
+            agent.cash_balance,
+            agent.total_value * (agent.max_single_trade_pct / 100.0),
+        )
+        if max_trade_budget <= 10.0:
+            return None
+
+        # Prefer diversifying slightly if already holding top symbol above 50% of budget
+        for adj_score, rec in candidates:
+            existing = next((p for p in agent.positions if p.symbol == rec.symbol), None)
+            if existing:
+                held_val = self._quote_price_in_currency(
+                    existing.market_value, existing.currency, agent.budget_currency, usd_cad_rate
+                )
+                if agent.total_value > 0 and (held_val / agent.total_value) > 0.55 and len(candidates) > 1:
+                    continue
+
+            unit_price_in_budget = self._quote_price_in_currency(
+                rec.current_price, rec.currency, agent.budget_currency, usd_cad_rate
+            )
+            if unit_price_in_budget <= 0:
+                continue
+            qty = float(math.floor(max_trade_budget / unit_price_in_budget))
+            if qty < 1.0:
+                continue
+            est_cost = round(qty * unit_price_in_budget, 2)
+            rationale = self._build_agent_rationale(
+                agent,
+                rec.symbol,
+                OrderSide.BUY,
+                qty,
+                rec,
+                overview,
+                f"성향({agent.personality.value}) 보정 추천도 {adj_score:.1f}%",
+            )
+            return {
+                "symbol": rec.symbol,
+                "name": rec.name,
+                "asset_type": rec.asset_type,
+                "side": OrderSide.BUY,
+                "quantity": qty,
+                "estimated_price": rec.current_price,
+                "currency": rec.currency,
+                "estimated_cost_in_budget": est_cost,
+                "rec": rec,
+                "rationale": rationale,
+            }
+        return None
+
+    def _build_agent_rationale(
+        self,
+        agent: FundManagerAgent,
+        symbol: str,
+        side: OrderSide,
+        qty: float,
+        rec: Recommendation | None,
+        overview: MarketOverview,
+        trigger: str,
+    ) -> str:
+        prompt = (
+            f"너는 '{agent.name}' ({agent.personality.value} 성향) 펀드매니저다. "
+            f"현재 {overview.regime.value} 장세에서 {symbol} {side.value} {qty:g}주({trigger})를 "
+            f"대장 에이전트에게 승인 요청하는 이유를 한국어 2문장으로 작성하라. 지시사항: {agent.custom_instructions}"
+        )
+        ai_text = self.model_registry.generate_text(
+            agent.ai_provider, agent.ai_model, prompt, max_tokens=160
+        )
+        if ai_text:
+            return ai_text
+        score_str = f"기본 추천도 {rec.score:.1f}%, " if rec else ""
+        return (
+            f"[{agent.name}] {trigger} 기준에 따라 {symbol} {side.value} {qty:g}주를 요청합니다. "
+            f"({score_str}시장 국면 {overview.regime.value}, 가용 현금 {agent.cash_balance:,.2f} {agent.budget_currency.value})"
+        )
+
+    def chief_consult(
+        self,
+        agent: FundManagerAgent,
+        chief: ChiefAgentConfig,
+        proposal: dict[str, Any],
+        overview: MarketOverview,
+    ) -> tuple[ChiefDecision, str]:
+        """Subordinate requests Chief CIO's opinion and approval before execution."""
+        side: OrderSide = proposal["side"]
+        est_cost: float = proposal["estimated_cost_in_budget"]
+        rec: Recommendation | None = proposal.get("rec")
+        symbol: str = proposal["symbol"]
+
+        # Deterministic Chief Risk Gate
+        if agent.trades_today >= agent.max_daily_trades:
+            return (
+                ChiefDecision.REJECTED,
+                f"[대장 반려] 일일 최대 거래 횟수({agent.max_daily_trades}회)에 도달하여 추가 주문을 불허합니다.",
+            )
+        if side == OrderSide.BUY and est_cost > agent.cash_balance:
+            return (
+                ChiefDecision.REJECTED,
+                f"[대장 반려] 요청 금액({est_cost:,.2f})이 가용 예산({agent.cash_balance:,.2f} {agent.budget_currency.value})을 초과합니다.",
+            )
+        if side == OrderSide.BUY and agent.total_value > 0:
+            trade_pct = (est_cost / agent.total_value) * 100.0
+            if trade_pct > agent.max_single_trade_pct + 0.5:
+                return (
+                    ChiefDecision.REJECTED,
+                    f"[대장 반려] 단일 거래 비중({trade_pct:.1f}%)이 상한({agent.max_single_trade_pct:.1f}%)을 초과합니다.",
+                )
+
+        if chief.strictness == ChiefStrictness.STRICT and side == OrderSide.BUY:
+            if overview.regime == MarketRegime.RISK_OFF and symbol != "CASH.TO":
+                return (
+                    ChiefDecision.REJECTED,
+                    "[대장 반려 - STRICT] RISK-OFF 장세에서는 CASH.TO 외 신규 매수를 제한합니다.",
+                )
+            if rec and rec.score < 68.0:
+                return (
+                    ChiefDecision.REJECTED,
+                    f"[대장 반려 - STRICT] 추천도({rec.score:.1f}%)가 엄격 기준(68%) 미만입니다.",
+                )
+
+        if (
+            chief.strictness == ChiefStrictness.BALANCED
+            and side == OrderSide.BUY
+            and rec
+            and rec.us_withholding_tax_applies
+            and agent.personality == AgentPersonality.CAD_TFSA_OPTIMIZER
+        ):
+            return (
+                ChiefDecision.REJECTED,
+                "[대장 반려] CAD TFSA 최적화 성향 에이전트의 미국 배당 원천징수 자산 매수는 부적합합니다.",
+            )
+
+        # Optional Chief LLM commentary
+        prompt = (
+            f"너는 총괄 대장 에이전트({chief.name})다. 부하 '{agent.name}'의 {symbol} {side.value} "
+            f"{proposal['quantity']:g}주 요청({proposal['agent_rationale'] if 'agent_rationale' in proposal else proposal['rationale']})을 "
+            f"리스크 점검 후 승인하면서 한국어 1~2문장 코멘트를 작성하라. 지시: {chief.custom_instructions}"
+        )
+        ai_opinion = self.model_registry.generate_text(
+            chief.ai_provider, chief.ai_model, prompt, max_tokens=140
+        )
+        opinion = ai_opinion or (
+            f"[대장 승인] 예산·손실한도·TFSA 규정 점검 통과. "
+            f"{symbol} {side.value} {proposal['quantity']:g}주 집행을 승인합니다."
+        )
+        return ChiefDecision.APPROVED, opinion
+
+    def _execute_approved_trade(
+        self,
+        agent: FundManagerAgent,
+        proposal: dict[str, Any],
+        usd_cad_rate: float,
+    ) -> tuple[bool, str, str]:
+        """Execute Chief-approved trade according to the agent's execution_policy."""
+        side: OrderSide = proposal["side"]
+        symbol: str = proposal["symbol"]
+        qty: float = proposal["quantity"]
+        price: float = proposal["estimated_price"]
+        asset_currency: Currency = proposal["currency"]
+        est_cost_budget: float = proposal["estimated_cost_in_budget"]
+
+        if agent.execution_policy == AgentExecutionPolicy.HUMAN_FINAL_GATE:
+            try:
+                order_prop = self.orchestrator.create_order_proposal(
+                    symbol=symbol,
+                    side=side,
+                    quantity=qty,
+                    user_note=f"펀드매니저 '{agent.name}' 요청 (대장 승인 완료)",
+                )
+                return (
+                    True,
+                    f"사용자 최종 승인 큐 등록({order_prop.proposal_id})",
+                    order_prop.proposal_id,
+                )
+            except ProposalError as exc:
+                return False, f"승인 큐 등록 실패: {exc.message}", ""
+
+        # Execute in subordinate agent's own budget sub-ledger
+        if side == OrderSide.BUY:
+            agent.cash_balance = round(agent.cash_balance - est_cost_budget, 2)
+            existing = next((p for p in agent.positions if p.symbol == symbol), None)
+            if existing:
+                total_qty = existing.quantity + qty
+                existing.avg_cost = round(
+                    ((existing.quantity * existing.avg_cost) + (qty * price)) / total_qty,
+                    4,
+                )
+                existing.quantity = round(total_qty, 4)
+                existing.market_price = price
+            else:
+                agent.positions.append(
+                    AgentPosition(
+                        symbol=symbol,
+                        name=proposal["name"],
+                        asset_type=proposal["asset_type"],
+                        currency=asset_currency,
+                        quantity=qty,
+                        avg_cost=price,
+                        market_price=price,
+                        market_value=round(qty * price, 2),
+                    )
+                )
+        else:
+            existing = next((p for p in agent.positions if p.symbol == symbol), None)
+            if existing:
+                realized_native = (price - existing.avg_cost) * qty
+                agent.realized_pnl = round(
+                    agent.realized_pnl
+                    + self._quote_price_in_currency(
+                        realized_native, asset_currency, agent.budget_currency, usd_cad_rate
+                    ),
+                    2,
+                )
+                rem = round(existing.quantity - qty, 4)
+                if rem <= 0:
+                    agent.positions = [p for p in agent.positions if p.symbol != symbol]
+                else:
+                    existing.quantity = rem
+            agent.cash_balance = round(agent.cash_balance + est_cost_budget, 2)
+
+        agent.trades_today += 1
+        agent.last_action_at = utc_now()
+
+        mode_label = "PAPER 예산 체결"
+        if agent.execution_policy == AgentExecutionPolicy.LIVE_AUTONOMOUS:
+            ps = self.repo.get_portfolio_settings()
+            if not ps.dry_run and ps.live_trading_enabled:
+                mode_label = "실계좌 자율 연동 체결(LIVE)"
+            else:
+                mode_label = "PAPER 예산 체결(전역 DRY-RUN 활성)"
+
+        return True, f"[{mode_label}] {symbol} {side.value} {qty:g}주 완료", ""
+
+    def compute_firm_metrics(self, usd_cad_rate: float) -> dict[str, Any]:
+        """Compute cross-PM firm-wide exposure, AUM in CAD, and daily trade totals."""
+        agents = self.repo.list_agents()
+        total_allocated_cad = 0.0
+        total_equity_cad = 0.0
+        firm_trades_today = 0
+        symbol_val_cad: dict[str, float] = {}
+
+        for ag in agents:
+            total_allocated_cad += self._quote_price_in_currency(
+                ag.allocated_budget, ag.budget_currency, Currency.CAD, usd_cad_rate
+            )
+            total_equity_cad += self._quote_price_in_currency(
+                ag.total_value, ag.budget_currency, Currency.CAD, usd_cad_rate
+            )
+            firm_trades_today += ag.trades_today
+            for pos in ag.positions:
+                val_cad = self._quote_price_in_currency(
+                    pos.market_value, pos.currency, Currency.CAD, usd_cad_rate
+                )
+                symbol_val_cad[pos.symbol] = symbol_val_cad.get(pos.symbol, 0.0) + val_cad
+
+        exposure_pct: dict[str, float] = {}
+        if total_equity_cad > 0:
+            for sym, val in symbol_val_cad.items():
+                exposure_pct[sym] = round((val / total_equity_cad) * 100.0, 2)
+
+        top_symbol = ""
+        top_symbol_pct = 0.0
+        if exposure_pct:
+            top_symbol = max(exposure_pct, key=lambda k: exposure_pct[k])
+            top_symbol_pct = exposure_pct[top_symbol]
+
+        firm_return_pct = (
+            round(((total_equity_cad - total_allocated_cad) / total_allocated_cad) * 100.0, 2)
+            if total_allocated_cad > 0
+            else 0.0
+        )
+        return {
+            "total_allocated_cad": round(total_allocated_cad, 2),
+            "total_equity_cad": round(total_equity_cad, 2),
+            "firm_return_pct": firm_return_pct,
+            "firm_trades_today": firm_trades_today,
+            "symbol_exposure_pct": exposure_pct,
+            "symbol_values_cad": {k: round(v, 2) for k, v in symbol_val_cad.items()},
+            "top_symbol": top_symbol,
+            "top_symbol_pct": top_symbol_pct,
+        }
+
+    def research_analyst_pitch(
+        self,
+        desk: InstitutionalDeskConfig,
+        proposal: dict[str, Any],
+        overview: MarketOverview,
+        rec: Recommendation | None,
+    ) -> str:
+        """Stage 1: Research Analyst summarizes catalysts and macro alignment."""
+        symbol = proposal["symbol"]
+        if not desk.research_analyst.enabled:
+            return "[리서치 비활성] 기본 정량 스코어 참조"
+
+        if rec:
+            bulls = "; ".join(rec.bullish_factors[:2])
+            bears = "; ".join(rec.bearish_factors[:1])
+            prompt = (
+                f"너는 자산운용사 리서치 애널리스트다. {symbol}({rec.name})의 추천도 {rec.score:.1f}%, "
+                f"호재({bulls}), 악재({bears}), 시장국면({overview.regime.value})을 바탕으로 "
+                f"PM에게 전달할 핵심 투자 피치를 한국어 2문장으로 작성하라. 지시: {desk.research_analyst.custom_instructions}"
+            )
+            ai = self.model_registry.generate_text(
+                desk.research_analyst.ai_provider,
+                desk.research_analyst.ai_model,
+                prompt,
+                max_tokens=140,
+            )
+            if ai:
+                return ai
+            return (
+                f"[리서치 피치] {symbol} 추천도 {rec.score:.1f}% ({rec.action.value}). "
+                f"호재: {bulls or '-'} / 유의 리스크: {bears or '-'}"
+            )
+        return f"[리서치 피치] {symbol} {proposal['side'].value} 종목 기본 펀더멘털 점검 완료."
+
+    def risk_manager_review(
+        self,
+        desk: InstitutionalDeskConfig,
+        agent: FundManagerAgent,
+        proposal: dict[str, Any],
+        firm_metrics: dict[str, Any],
+        usd_cad_rate: float,
+        rec: Recommendation | None,
+        overview: MarketOverview,
+    ) -> tuple[DeskVerdict, str]:
+        """Stage 4: Independent Risk Manager checks cross-PM concentration & volatility."""
+        role = desk.risk_manager
+        if not role.enabled:
+            return DeskVerdict.PASS, "[리스크 데스크 비활성]"
+
+        symbol = proposal["symbol"]
+        side: OrderSide = proposal["side"]
+        order_val_cad = self._quote_price_in_currency(
+            proposal["estimated_cost_in_budget"], agent.budget_currency, Currency.CAD, usd_cad_rate
+        )
+        total_equity_cad = max(float(firm_metrics["total_equity_cad"]), order_val_cad, 1.0)
+        cur_sym_cad = float(firm_metrics["symbol_values_cad"].get(symbol, 0.0))
+
+        if side == OrderSide.BUY:
+            post_pct = ((cur_sym_cad + order_val_cad) / total_equity_cad) * 100.0
+            if post_pct > desk.firm_max_single_symbol_pct:
+                verdict = DeskVerdict.VETO if role.veto_power else DeskVerdict.WARN
+                return (
+                    verdict,
+                    f"[리스크 {'거부(VETO)' if verdict == DeskVerdict.VETO else '경고'}] "
+                    f"팀 합산 {symbol} 집중도 {post_pct:.1f}%가 펀드 전체 상한({desk.firm_max_single_symbol_pct:.1f}%)을 초과합니다.",
+                )
+
+            quote = self.orchestrator.market_provider.get_quote(symbol)
+            if quote and quote.volatility_pct > desk.firm_max_volatility_pct and (
+                overview.regime == MarketRegime.RISK_OFF
+                or agent.personality in {AgentPersonality.CONSERVATIVE, AgentPersonality.DEFENSIVE_HEDGE}
+            ):
+                verdict = DeskVerdict.VETO if role.veto_power else DeskVerdict.WARN
+                return (
+                    verdict,
+                    f"[리스크 {'거부(VETO)' if verdict == DeskVerdict.VETO else '경고'}] "
+                    f"{symbol} 변동성({quote.volatility_pct:.1f}%)이 허용 한도({desk.firm_max_volatility_pct:.1f}%)를 초과합니다.",
+                )
+
+            if post_pct >= desk.firm_max_single_symbol_pct * 0.8:
+                return (
+                    DeskVerdict.WARN,
+                    f"[리스크 주의] 팀 합산 {symbol} 비중이 {post_pct:.1f}%로 상한({desk.firm_max_single_symbol_pct:.1f}%)에 근접했습니다.",
+                )
+
+        prompt = (
+            f"너는 CIO로부터 독립된 리스크 매니저다. {agent.name}의 {symbol} {side.value} 주문 승인 여부에 대해 "
+            f"한국어 1문장 리스크 소견을 작성하라. 지시: {role.custom_instructions}"
+        )
+        ai = self.model_registry.generate_text(role.ai_provider, role.ai_model, prompt, max_tokens=110)
+        return DeskVerdict.PASS, ai or f"[리스크 통과] 팀 합산 집중도·변동성 한도 내 정상 범위입니다."
+
+    def compliance_officer_review(
+        self,
+        desk: InstitutionalDeskConfig,
+        agent: FundManagerAgent,
+        proposal: dict[str, Any],
+        firm_metrics: dict[str, Any],
+        rec: Recommendation | None,
+    ) -> tuple[DeskVerdict, str]:
+        """Stage 5: Independent TFSA Compliance Officer enforces CRA & mandate guidelines."""
+        role = desk.compliance_officer
+        if not role.enabled:
+            return DeskVerdict.PASS, "[준법감시 데스크 비활성]"
+
+        symbol = proposal["symbol"]
+        if firm_metrics["firm_trades_today"] >= desk.max_firm_trades_per_day:
+            verdict = DeskVerdict.VETO if role.veto_power else DeskVerdict.WARN
+            return (
+                verdict,
+                f"[준법감시 {'거부(VETO)' if verdict == DeskVerdict.VETO else '경고'}] "
+                f"팀 합산 금일 거래 {firm_metrics['firm_trades_today']}회가 일일 상한({desk.max_firm_trades_per_day}회)에 도달하여 CRA 단타 과세 리스크를 차단합니다.",
+            )
+
+        if rec and (not rec.tfsa_eligible or not rec.wealthsimple_tradable):
+            verdict = DeskVerdict.VETO if role.veto_power else DeskVerdict.WARN
+            return (
+                verdict,
+                f"[준법감시 {'거부(VETO)' if verdict == DeskVerdict.VETO else '경고'}] "
+                f"{symbol}은 TFSA 비적격 또는 Wealthsimple 미지원 종목입니다.",
+            )
+
+        if proposal["currency"] not in agent.allowed_currencies:
+            verdict = DeskVerdict.VETO if role.veto_power else DeskVerdict.WARN
+            return (
+                verdict,
+                f"[준법감시 {'거부(VETO)' if verdict == DeskVerdict.VETO else '경고'}] "
+                f"{proposal['currency'].value} 통화는 {agent.name}의 허용 위임 통화가 아닙니다.",
+            )
+
+        warnings: list[str] = []
+        if rec and rec.estimated_fx_fee_pct > 0:
+            warnings.append(f"환전수수료 {rec.estimated_fx_fee_pct:.1f}%")
+        if rec and rec.us_withholding_tax_applies and proposal["side"] == OrderSide.BUY:
+            warnings.append("미국 배당 15% 원천징수")
+        if warnings:
+            return DeskVerdict.WARN, f"[준법감시 유의] TFSA 규정 적격 (참고: {', '.join(warnings)})."
+
+        return DeskVerdict.PASS, "[준법감시 통과] CRA TFSA 적격성 및 에이전트 위임 규정 준수."
+
+    def execution_trader_plan(
+        self,
+        desk: InstitutionalDeskConfig,
+        agent: FundManagerAgent,
+        proposal: dict[str, Any],
+        usd_cad_rate: float,
+    ) -> str:
+        """Stage 6: Execution Trader selects order routing (LIMIT vs MARKET) & slippage guard."""
+        role = desk.execution_trader
+        if not role.enabled:
+            return "[트레이더 기본] 시장가 표준 집행"
+
+        order_val_cad = self._quote_price_in_currency(
+            proposal["estimated_cost_in_budget"], agent.budget_currency, Currency.CAD, usd_cad_rate
+        )
+        if order_val_cad >= desk.prefer_limit_above_cad:
+            style = f"지정가(LIMIT) 분할 집행 권장 (${order_val_cad:,.0f} CAD ≥ 기준 ${desk.prefer_limit_above_cad:,.0f})"
+        else:
+            style = f"시장가(MARKET) 즉시 체결 (${order_val_cad:,.0f} CAD)"
+        fx_note = "CAD 0% FX" if proposal["currency"] == Currency.CAD else "USD FX 확인"
+        return f"[트레이더 집행계획] {style} · 슬리피지 한도 {desk.max_slippage_bps:.0f}bps · {fx_note}"
+
+    def run_cycle(self, agent_id: str | None = None) -> dict[str, Any]:
+        """Run the 6-role institutional workflow (Analyst -> PM -> CIO -> Risk -> Compliance -> Trader)."""
+        sup_events = self.supervise_all_agents()
+        chief = self.repo.get_chief_config()
+        desk = self.repo.get_desk_config()
+        overview, recs = self.orchestrator.ensure_seeded_intelligence()
+        usd_cad = overview.usd_cad_rate
+
+        targets = (
+            [a for a in [self.repo.get_agent(agent_id)] if a is not None]
+            if agent_id
+            else self.repo.list_agents()
+        )
+
+        consultations: list[AgentConsultationRecord] = []
+        for agent in targets:
+            if agent.status != AgentStatus.ACTIVE:
+                continue
+            proposal = self.decide_for_agent(agent, overview, recs, usd_cad)
+            if proposal is None:
+                continue
+
+            rec: Recommendation | None = proposal.get("rec")
+            firm_metrics = self.compute_firm_metrics(usd_cad)
+
+            # 1. Research Analyst Pitch
+            analyst_pitch = self.research_analyst_pitch(desk, proposal, overview, rec)
+            # 2 & 3. PM requests Chief CIO approval
+            decision, opinion = self.chief_consult(agent, chief, proposal, overview)
+            # 4 & 5. Independent Risk Manager & Compliance Officer reviews
+            risk_verdict, risk_opinion = self.risk_manager_review(
+                desk, agent, proposal, firm_metrics, usd_cad, rec, overview
+            )
+            comp_verdict, comp_opinion = self.compliance_officer_review(
+                desk, agent, proposal, firm_metrics, rec
+            )
+
+            executed = False
+            exec_note = ""
+            linked_prop_id = ""
+            trader_plan = ""
+
+            vetoed_by: list[str] = []
+            if risk_verdict == DeskVerdict.VETO:
+                vetoed_by.append("리스크 매니저 VETO")
+            if comp_verdict == DeskVerdict.VETO:
+                vetoed_by.append("준법감시 VETO")
+
+            if decision == ChiefDecision.APPROVED and not vetoed_by:
+                agent.consecutive_rejections = 0
+                trader_plan = self.execution_trader_plan(desk, agent, proposal, usd_cad)
+                executed, exec_note, linked_prop_id = self._execute_approved_trade(
+                    agent, proposal, usd_cad
+                )
+            else:
+                agent.consecutive_rejections += 1
+                if decision != ChiefDecision.APPROVED:
+                    exec_note = "대장 CIO 반려로 실행되지 않음"
+                else:
+                    exec_note = f"{', '.join(vetoed_by)}로 실행 차단됨"
+
+            record = AgentConsultationRecord(
+                agent_id=agent.agent_id,
+                agent_name=agent.name,
+                symbol=proposal["symbol"],
+                side=proposal["side"],
+                quantity=proposal["quantity"],
+                estimated_price=proposal["estimated_price"],
+                currency=proposal["currency"],
+                estimated_cost=proposal["estimated_cost_in_budget"],
+                agent_rationale=proposal["rationale"],
+                analyst_pitch=analyst_pitch,
+                chief_decision=decision,
+                chief_opinion=opinion,
+                risk_verdict=risk_verdict,
+                risk_opinion=risk_opinion,
+                compliance_verdict=comp_verdict,
+                compliance_opinion=comp_opinion,
+                trader_execution_plan=trader_plan,
+                executed=executed,
+                execution_note=exec_note,
+                linked_proposal_id=linked_prop_id,
+            )
+            self.repo.save_consultation(record)
+            consultations.append(record)
+
+            # Re-run Chief supervision right after each agent action
+            sup_events.extend(self.supervise_agent(agent, chief, usd_cad))
+
+        return {
+            "consultations_count": len(consultations),
+            "supervision_events_count": len(sup_events),
+            "consultations": [c.model_dump(mode="json") for c in consultations],
+            "supervision_events": [e.model_dump(mode="json") for e in sup_events],
+        }
+
+    def get_state(self) -> dict[str, Any]:
+        """Return full hierarchical Fund Manager Mode snapshot."""
+        self.supervise_all_agents()
+        usd_cad = self.orchestrator.market_provider.get_usd_cad_rate()
+        return {
+            "chief": self.repo.get_chief_config().model_dump(mode="json"),
+            "desk": self.repo.get_desk_config().model_dump(mode="json"),
+            "firm_metrics": self.compute_firm_metrics(usd_cad),
+            "agents": [a.model_dump(mode="json") for a in self.repo.list_agents()],
+            "consultations": [c.model_dump(mode="json") for c in self.repo.list_consultations(25)],
+            "supervision_events": [
+                e.model_dump(mode="json") for e in self.repo.list_supervision_events(20)
+            ],
+            "personalities": PERSONALITY_CATALOG,
+        }

@@ -1,0 +1,513 @@
+"""Pydantic v2 domain models for Wealthsimple TFSA management, recommendations, and approvals."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from enum import Enum
+from typing import Any
+from uuid import uuid4
+
+from pydantic import BaseModel, Field
+
+
+def utc_now() -> datetime:
+    """Return current UTC timestamp."""
+    return datetime.now(timezone.utc)
+
+
+def default_proposal_expiry() -> datetime:
+    """Default expiration window (24 hours) for unexecuted order proposals."""
+    return utc_now() + timedelta(hours=24)
+
+
+class AssetType(str, Enum):
+    STOCK = "STOCK"
+    ETF = "ETF"
+    FUND = "FUND"
+
+
+class Currency(str, Enum):
+    CAD = "CAD"
+    USD = "USD"
+
+
+class OrderSide(str, Enum):
+    BUY = "BUY"
+    SELL = "SELL"
+
+
+class OrderType(str, Enum):
+    MARKET = "MARKET"
+    LIMIT = "LIMIT"
+
+
+class RecommendationAction(str, Enum):
+    STRONG_BUY = "STRONG_BUY"
+    BUY = "BUY"
+    HOLD = "HOLD"
+    WATCH = "WATCH"
+    AVOID = "AVOID"
+
+
+class MarketRegime(str, Enum):
+    RISK_ON = "RISK_ON"
+    NEUTRAL = "NEUTRAL"
+    RISK_OFF = "RISK_OFF"
+
+
+class Sentiment(str, Enum):
+    BULLISH = "BULLISH"
+    NEUTRAL = "NEUTRAL"
+    BEARISH = "BEARISH"
+
+
+class GuardrailStatus(str, Enum):
+    PASS = "PASS"
+    WARN = "WARN"
+    BLOCK = "BLOCK"
+
+
+class ProposalStatus(str, Enum):
+    PENDING_APPROVAL = "PENDING_APPROVAL"
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
+    EXECUTED = "EXECUTED"
+    FAILED = "FAILED"
+    EXPIRED = "EXPIRED"
+
+
+class MarketIndex(BaseModel):
+    """Benchmark index or FX quote."""
+
+    symbol: str
+    name: str
+    value: float
+    change_pct: float
+    currency: str = ""
+
+
+class SectorTrend(BaseModel):
+    """Sector performance and brief driver summary."""
+
+    sector: str
+    change_pct: float
+    sentiment: Sentiment
+    driver: str
+
+
+class NewsItem(BaseModel):
+    """Curated financial news headline with sentiment and affected tickers."""
+
+    news_id: str = Field(default_factory=lambda: uuid4().hex[:10])
+    title: str
+    source: str
+    published_at: datetime = Field(default_factory=utc_now)
+    sentiment: Sentiment = Sentiment.NEUTRAL
+    summary: str
+    related_symbols: list[str] = Field(default_factory=list)
+    url: str = ""
+
+
+class MarketOverview(BaseModel):
+    """Snapshot of overall market regime, indices, sector trends, and news digest."""
+
+    snapshot_id: str = Field(default_factory=lambda: f"mkt_{uuid4().hex[:10]}")
+    regime: MarketRegime
+    macro_summary: str
+    usd_cad_rate: float = 1.395
+    data_source: str = "BASELINE"
+    indices: list[MarketIndex] = Field(default_factory=list)
+    sector_trends: list[SectorTrend] = Field(default_factory=list)
+    news: list[NewsItem] = Field(default_factory=list)
+    generated_at: datetime = Field(default_factory=utc_now)
+
+
+class ScoreBreakdown(BaseModel):
+    """0-100 sub-scores contributing to the final recommendation percentage."""
+
+    technical: float = Field(ge=0.0, le=100.0)
+    fundamental: float = Field(ge=0.0, le=100.0)
+    sentiment: float = Field(ge=0.0, le=100.0)
+    tfsa_efficiency: float = Field(ge=0.0, le=100.0)
+    risk_quality: float = Field(ge=0.0, le=100.0)
+
+
+class AssetQuote(BaseModel):
+    """Underlying security fundamentals and market quote in the Wealthsimple universe."""
+
+    symbol: str
+    name: str
+    exchange: str
+    asset_type: AssetType
+    currency: Currency
+    sector: str
+    price: float = Field(gt=0)
+    change_pct_1d: float = 0.0
+    change_pct_3m: float = 0.0
+    week52_low: float = Field(gt=0)
+    week52_high: float = Field(gt=0)
+    pe_ratio: float | None = None
+    mer_pct: float | None = None
+    dividend_yield_pct: float = 0.0
+    beta: float = 1.0
+    volatility_pct: float = 15.0
+    avg_volume_m: float = 1.0
+    tfsa_eligible: bool = True
+    wealthsimple_tradable: bool = True
+    bullish_catalysts: list[str] = Field(default_factory=list)
+    bearish_catalysts: list[str] = Field(default_factory=list)
+
+
+class Recommendation(BaseModel):
+    """Scored investment recommendation (0~100%) with catalysts and TFSA tax/FX notes."""
+
+    symbol: str
+    name: str
+    exchange: str
+    asset_type: AssetType
+    currency: Currency
+    sector: str
+    current_price: float
+    change_pct_1d: float
+    dividend_yield_pct: float = 0.0
+    mer_pct: float | None = None
+    score: float = Field(ge=0.0, le=100.0)
+    action: RecommendationAction
+    breakdown: ScoreBreakdown
+    rationale: str
+    bullish_factors: list[str] = Field(default_factory=list)
+    bearish_factors: list[str] = Field(default_factory=list)
+    tfsa_eligible: bool = True
+    wealthsimple_tradable: bool = True
+    estimated_fx_fee_pct: float = 0.0
+    us_withholding_tax_applies: bool = False
+    llm_enriched: bool = False
+    data_source: str = "BASELINE"
+    generated_at: datetime = Field(default_factory=utc_now)
+
+
+class Position(BaseModel):
+    """Current holding inside the user's Wealthsimple TFSA account."""
+
+    symbol: str
+    name: str
+    asset_type: AssetType
+    currency: Currency
+    quantity: float = Field(ge=0.0)
+    avg_cost: float = Field(ge=0.0)
+    market_price: float = Field(ge=0.0)
+    market_value_cad: float = Field(ge=0.0)
+    unrealized_pnl_cad: float = 0.0
+    unrealized_pnl_pct: float = 0.0
+    weight_pct: float = 0.0
+
+
+class TFSAAccountSnapshot(BaseModel):
+    """Snapshot of the Wealthsimple TFSA cash, holdings, and CRA contribution room."""
+
+    account_id: str = "ws-tfsa-demo"
+    broker: str = "wealthsimple"
+    connection_mode: str = "DRY_RUN_SIMULATED"
+    data_source: str = "DRY_RUN_SIMULATED"
+    sync_error: str = ""
+    cash_cad: float = 5400.0
+    cash_usd: float = 450.0
+    usd_cad_rate: float = 1.395
+    total_equity_cad: float = 0.0
+    tfsa_annual_limit_cad: float = 7000.0
+    tfsa_available_room_cad: float = 7000.0
+    ytd_contributions_cad: float = 0.0
+    recent_30d_trades: int = 2
+    positions: list[Position] = Field(default_factory=list)
+    synced_at: datetime = Field(default_factory=utc_now)
+
+
+class GuardrailIssue(BaseModel):
+    """Single TFSA or Wealthsimple safety check finding."""
+
+    code: str
+    severity: GuardrailStatus
+    message: str
+
+
+class GuardrailResult(BaseModel):
+    """Aggregated guardrail outcome for an OrderProposal."""
+
+    status: GuardrailStatus
+    issues: list[GuardrailIssue] = Field(default_factory=list)
+    checked_at: datetime = Field(default_factory=utc_now)
+
+
+class OrderProposal(BaseModel):
+    """Approval-gated buy/sell order proposal for Wealthsimple TFSA."""
+
+    proposal_id: str = Field(default_factory=lambda: f"prop_{uuid4().hex[:12]}")
+    symbol: str
+    name: str
+    asset_type: AssetType
+    side: OrderSide
+    order_type: OrderType = OrderType.MARKET
+    quantity: float = Field(gt=0.0)
+    limit_price: float | None = Field(default=None, gt=0.0)
+    estimated_price: float = Field(gt=0.0)
+    currency: Currency
+    usd_cad_rate: float = 1.395
+    estimated_total_cad: float = Field(gt=0.0)
+    estimated_fx_fee_cad: float = 0.0
+    recommendation_score: float = Field(ge=0.0, le=100.0)
+    rationale: str = ""
+    user_note: str = ""
+    requires_new_contribution: bool = False
+    guardrail: GuardrailResult
+    status: ProposalStatus = ProposalStatus.PENDING_APPROVAL
+    fingerprint: str = ""
+    approved_fingerprint: str = ""
+    broker_order_id: str = ""
+    execution_mode: str = ""
+    execution_message: str = ""
+    created_at: datetime = Field(default_factory=utc_now)
+    expires_at: datetime = Field(default_factory=default_proposal_expiry)
+    decided_at: datetime | None = None
+    executed_at: datetime | None = None
+
+
+class ApprovalEvent(BaseModel):
+    """Immutable human approval or rejection event bound to a proposal fingerprint."""
+
+    event_id: str = Field(default_factory=lambda: f"appr_{uuid4().hex[:12]}")
+    proposal_id: str
+    symbol: str
+    side: OrderSide
+    decision: str
+    note: str = ""
+    fingerprint: str
+    decided_at: datetime = Field(default_factory=utc_now)
+
+
+class AuditLogEntry(BaseModel):
+    """Append-only audit trail entry for proposals, approvals, and executions."""
+
+    log_id: str = Field(default_factory=lambda: f"aud_{uuid4().hex[:12]}")
+    event_type: str
+    proposal_id: str = ""
+    symbol: str = ""
+    summary: str
+    details: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class WatchlistItem(BaseModel):
+    """User-tracked symbol on the TFSA watchlist."""
+
+    symbol: str
+    note: str = ""
+    target_price: float | None = None
+    added_at: datetime = Field(default_factory=utc_now)
+
+
+class PortfolioSettings(BaseModel):
+    """Mutable runtime settings controlling TFSA guardrails and execution mode."""
+
+    dry_run: bool = True
+    live_trading_enabled: bool = False
+    tfsa_annual_limit_cad: float = Field(default=7000.0, ge=0.0)
+    tfsa_available_room_cad: float = Field(default=7000.0, ge=0.0)
+    max_single_order_cad: float = Field(default=2500.0, gt=0.0)
+    max_single_position_pct: float = Field(default=25.0, gt=1.0, le=100.0)
+    ws_fx_fee_pct: float = Field(default=1.5, ge=0.0, le=5.0)
+    ws_has_usd_account: bool = False
+    risk_profile: str = "BALANCED"
+    require_cash_check: bool = True
+
+
+# === Hierarchical Fund Manager Mode ===
+
+
+class AgentPersonality(str, Enum):
+    CONSERVATIVE = "CONSERVATIVE"
+    BALANCED = "BALANCED"
+    AGGRESSIVE = "AGGRESSIVE"
+    INCOME_DIVIDEND = "INCOME_DIVIDEND"
+    VALUE_CONTRARIAN = "VALUE_CONTRARIAN"
+    MOMENTUM_TREND = "MOMENTUM_TREND"
+    DEFENSIVE_HEDGE = "DEFENSIVE_HEDGE"
+    CAD_TFSA_OPTIMIZER = "CAD_TFSA_OPTIMIZER"
+
+
+class AgentStatus(str, Enum):
+    ACTIVE = "ACTIVE"
+    PAUSED = "PAUSED"
+    SUSPENDED_BY_CHIEF = "SUSPENDED_BY_CHIEF"
+
+
+class AgentExecutionPolicy(str, Enum):
+    PAPER_AUTONOMOUS = "PAPER_AUTONOMOUS"
+    HUMAN_FINAL_GATE = "HUMAN_FINAL_GATE"
+    LIVE_AUTONOMOUS = "LIVE_AUTONOMOUS"
+
+
+class ChiefDecision(str, Enum):
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
+
+
+class ChiefStrictness(str, Enum):
+    STRICT = "STRICT"
+    BALANCED = "BALANCED"
+    FLEXIBLE = "FLEXIBLE"
+
+
+class DeskVerdict(str, Enum):
+    PASS = "PASS"
+    WARN = "WARN"
+    VETO = "VETO"
+
+
+class SpecialistDeskRoleConfig(BaseModel):
+    """Configuration for an institutional specialist desk role (Analyst, Risk, Compliance, Trader)."""
+
+    enabled: bool = True
+    ai_provider: str = "deterministic"
+    ai_model: str = ""
+    veto_power: bool = True
+    custom_instructions: str = ""
+
+
+class InstitutionalDeskConfig(BaseModel):
+    """Configuration for independent Risk, Compliance, Research Analyst, and Execution Trader desks."""
+
+    research_analyst: SpecialistDeskRoleConfig = Field(
+        default_factory=lambda: SpecialistDeskRoleConfig(veto_power=False)
+    )
+    risk_manager: SpecialistDeskRoleConfig = Field(
+        default_factory=lambda: SpecialistDeskRoleConfig(veto_power=True)
+    )
+    compliance_officer: SpecialistDeskRoleConfig = Field(
+        default_factory=lambda: SpecialistDeskRoleConfig(veto_power=True)
+    )
+    execution_trader: SpecialistDeskRoleConfig = Field(
+        default_factory=lambda: SpecialistDeskRoleConfig(veto_power=False)
+    )
+    firm_max_single_symbol_pct: float = Field(default=35.0, gt=5.0, le=100.0)
+    firm_max_volatility_pct: float = Field(default=32.0, gt=5.0, le=100.0)
+    max_firm_trades_per_day: int = Field(default=12, ge=1, le=200)
+    prefer_limit_above_cad: float = Field(default=1000.0, gt=0.0)
+    max_slippage_bps: float = Field(default=25.0, ge=1.0, le=200.0)
+
+
+class AIProviderModelList(BaseModel):
+    """Live synced model catalog for a single AI provider."""
+
+    provider: str
+    status: str
+    models: list[str] = Field(default_factory=list)
+    error: str = ""
+    synced_at: datetime = Field(default_factory=utc_now)
+
+
+class ChiefAgentConfig(BaseModel):
+    """Top-level Chief Investment Officer (대장 에이전트) supervision configuration."""
+
+    name: str = "Chief CIO (대장 에이전트)"
+    ai_provider: str = "deterministic"
+    ai_model: str = ""
+    strictness: ChiefStrictness = ChiefStrictness.BALANCED
+    global_max_drawdown_pct: float = Field(default=12.0, gt=0.5, le=90.0)
+    anomaly_max_trades_per_day: int = Field(default=6, ge=1, le=100)
+    anomaly_max_rejections_streak: int = Field(default=3, ge=1, le=20)
+    auto_suspend_enabled: bool = True
+    fund_manager_mode_enabled: bool = False
+    cycle_interval_seconds: int = Field(default=120, ge=15, le=3600)
+    custom_instructions: str = ""
+
+
+class AgentPosition(BaseModel):
+    """Position held inside a subordinate fund manager agent's budget sub-ledger."""
+
+    symbol: str
+    name: str
+    asset_type: AssetType
+    currency: Currency
+    quantity: float = Field(ge=0.0)
+    avg_cost: float = Field(ge=0.0)
+    market_price: float = Field(ge=0.0)
+    market_value: float = Field(ge=0.0)
+    unrealized_pnl: float = 0.0
+
+
+class FundManagerAgent(BaseModel):
+    """Subordinate Fund Manager Agent operating within its own allocated CAD/USD budget."""
+
+    agent_id: str = Field(default_factory=lambda: f"agt_{uuid4().hex[:10]}")
+    name: str
+    personality: AgentPersonality = AgentPersonality.BALANCED
+    status: AgentStatus = AgentStatus.ACTIVE
+    ai_provider: str = "deterministic"
+    ai_model: str = ""
+    budget_currency: Currency = Currency.CAD
+    allocated_budget: float = Field(default=3000.0, gt=0.0)
+    cash_balance: float = Field(default=3000.0, ge=0.0)
+    positions: list[AgentPosition] = Field(default_factory=list)
+    realized_pnl: float = 0.0
+    unrealized_pnl: float = 0.0
+    total_value: float = 3000.0
+    return_pct: float = 0.0
+    drawdown_pct: float = 0.0
+    peak_value: float = 3000.0
+    max_drawdown_pct: float = Field(default=10.0, gt=0.5, le=90.0)
+    max_single_trade_pct: float = Field(default=35.0, gt=1.0, le=100.0)
+    max_daily_trades: int = Field(default=3, ge=1, le=50)
+    min_recommendation_score: float = Field(default=62.0, ge=0.0, le=100.0)
+    allowed_asset_types: list[AssetType] = Field(
+        default_factory=lambda: [AssetType.ETF, AssetType.STOCK, AssetType.FUND]
+    )
+    allowed_currencies: list[Currency] = Field(
+        default_factory=lambda: [Currency.CAD, Currency.USD]
+    )
+    execution_policy: AgentExecutionPolicy = AgentExecutionPolicy.PAPER_AUTONOMOUS
+    custom_instructions: str = ""
+    trades_today: int = 0
+    consecutive_rejections: int = 0
+    suspended_reason: str = ""
+    last_action_at: datetime | None = None
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
+class AgentConsultationRecord(BaseModel):
+    """Subordinate-to-Chief consultation and approval record before trade execution."""
+
+    consultation_id: str = Field(default_factory=lambda: f"cns_{uuid4().hex[:10]}")
+    agent_id: str
+    agent_name: str
+    symbol: str
+    side: OrderSide
+    quantity: float = Field(gt=0.0)
+    estimated_price: float = Field(gt=0.0)
+    currency: Currency
+    estimated_cost: float = Field(gt=0.0)
+    agent_rationale: str
+    analyst_pitch: str = ""
+    chief_decision: ChiefDecision
+    chief_opinion: str
+    risk_verdict: DeskVerdict = DeskVerdict.PASS
+    risk_opinion: str = ""
+    compliance_verdict: DeskVerdict = DeskVerdict.PASS
+    compliance_opinion: str = ""
+    trader_execution_plan: str = ""
+    executed: bool = False
+    execution_note: str = ""
+    linked_proposal_id: str = ""
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class ChiefSupervisionEvent(BaseModel):
+    """Chief agent monitoring event (suspension, anomaly alert, resume)."""
+
+    event_id: str = Field(default_factory=lambda: f"sup_{uuid4().hex[:10]}")
+    agent_id: str
+    agent_name: str
+    event_type: str
+    reason: str
+    metrics: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime = Field(default_factory=utc_now)

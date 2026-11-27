@@ -1,0 +1,107 @@
+services:
+  maple-app:
+    build: .
+    init: true
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      MAPLE_HOME: /data
+      MAPLE_ALLOW_HOST_OLLAMA: "1"
+      MAPLE_OLLAMA_BASE_URL: http://host.docker.internal:11434
+      DATABASE_URL: postgresql://${POSTGRES_USER:-maple}:${POSTGRES_PASSWORD:-maple}@postgres:5432/${POSTGRES_DB:-maple_folio}
+      REDIS_URL: redis://redis:6379/0
+    ports:
+      - "127.0.0.1:8810:8000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - maple-data:/data
+      - ./secrets:/run/secrets:ro
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8000/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  maple-worker:
+    build: .
+    profiles:
+      - worker
+    init: true
+    restart: unless-stopped
+    command: ["python", "-m", "celery", "-A", "services.worker.tasks", "worker", "--loglevel=info"]
+    env_file:
+      - .env
+    environment:
+      MAPLE_HOME: /data
+      MAPLE_ALLOW_HOST_OLLAMA: "1"
+      MAPLE_OLLAMA_BASE_URL: http://host.docker.internal:11434
+      DATABASE_URL: postgresql://${POSTGRES_USER:-maple}:${POSTGRES_PASSWORD:-maple}@postgres:5432/${POSTGRES_DB:-maple_folio}
+      REDIS_URL: redis://redis:6379/0
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - maple-data:/data
+      - ./secrets:/run/secrets:ro
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-maple}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-maple}
+      POSTGRES_DB: ${POSTGRES_DB:-maple_folio}
+    ports:
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5433}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-maple} -d ${POSTGRES_DB:-maple_folio}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${REDIS_HOST_PORT:-6380}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  maple-data:
+  postgres-data:
+  redis-data:
