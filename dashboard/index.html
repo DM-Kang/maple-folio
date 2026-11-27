@@ -196,6 +196,14 @@
           </div>
         </div>
         <div id="macroSummary" class="macro-box">시장 데이터를 불러오는 중입니다...</div>
+        <div id="marketCycleCard" class="card" style="margin-bottom:14px;border-left:3px solid var(--accent);">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px;">
+            <strong style="font-size:13.5px;">5단계 시장 사이클 감지기 (폭락 방어 · 상승 돌파 · 과열 FOMO 브레이크)</strong>
+            <div id="cycleBadges" style="display:flex;gap:6px;flex-wrap:wrap;"></div>
+          </div>
+          <div id="cycleActionText" style="font-size:12.5px;color:#cbd5e1;margin-bottom:4px;"></div>
+          <div id="cycleSignalsList" style="font-size:11.5px;color:var(--muted);"></div>
+        </div>
         <div id="indicesGrid" class="grid-indices"></div>
         <div class="two-col">
           <div>
@@ -325,6 +333,14 @@
             <div class="form-field"><label>숨은 팩터(X-Ray) 상한 (%)</label><input id="deskMaxFactorPct" type="number" step="1" min="10" max="100" /></div>
             <div class="form-field"><label>최대 허용 변동성 (%)</label><input id="deskMaxVolPct" type="number" step="1" min="5" max="100" /></div>
             <div class="form-field"><label>팀 일일 거래 상한 (CRA)</label><input id="deskMaxFirmTrades" type="number" min="1" max="200" /></div>
+            <div class="form-field"><label>팀 30일 거래 상한 (CRA)</label><input id="deskMaxFirmTrades30d" type="number" min="1" max="200" /></div>
+            <div class="form-field"><label>최소 보유 기간 (일, CRA)</label><input id="deskMinHoldingDays" type="number" min="0" max="365" /></div>
+            <div class="form-field"><label>당일 왕복매매 차단 (CRA)</label><select id="deskBlockSameDay"><option value="true">차단 활성</option><option value="false">허용</option></select></div>
+            <div class="form-field"><label>CRA 비데이트레이딩 원칙</label><select id="deskCraAntiDaytrading"><option value="true">준수 (활성)</option><option value="false">완화</option></select></div>
+            <div class="form-field"><label>폭락 방어 매수동결</label><select id="deskCrashGuard"><option value="true">활성</option><option value="false">비활성</option></select></div>
+            <div class="form-field"><label>매수동결 위험점수 기준</label><input id="deskCrashFreezeScore" type="number" min="20" max="95" /></div>
+            <div class="form-field"><label>현금화 위험점수 기준</label><input id="deskCrashLiqScore" type="number" min="40" max="100" /></div>
+            <div class="form-field"><label>상승장 트레일링 스탑 (%)</label><input id="deskTrailingStopPct" type="number" step="0.5" min="2" max="30" /></div>
             <div class="form-field"><label>지정가(LIMIT) 기준 (CAD)</label><input id="deskLimitAbove" type="number" step="100" min="100" /></div>
             <div class="form-field"><label>독립 리스크 거부권</label><select id="deskRiskVeto"><option value="true">VETO 활성</option><option value="false">경고만</option></select></div>
             <div class="form-field"><label>TFSA 준법감시 거부권</label><select id="deskCompVeto"><option value="true">VETO 활성</option><option value="false">경고만</option></select></div>
@@ -476,6 +492,10 @@
               <div class="form-field"><label>단일 종목 비중 상한 (%)</label><input id="setMaxWeight" type="number" step="1" /></div>
               <div class="form-field"><label>투자 성향</label><select id="setRiskProfile"><option value="CONSERVATIVE">안정형</option><option value="BALANCED">균형형</option><option value="AGGRESSIVE">성장형</option></select></div>
               <div class="form-field"><label>Wealthsimple USD 계좌</label><select id="setUsdAccount"><option value="false">미보유 (1.5% FX)</option><option value="true">보유 (USD 직접)</option></select></div>
+              <div class="form-field"><label>CRA TFSA 비데이트레이딩 모드</label><select id="setCraSafeMode"><option value="true">활성 (안전 차단)</option><option value="false">경고만</option></select></div>
+              <div class="form-field"><label>30일 최대 거래 상한 (CRA)</label><input id="setMax30dTrades" type="number" min="1" max="200" /></div>
+              <div class="form-field"><label>권장 최소 보유일 (CRA)</label><input id="setMinHoldingDays" type="number" min="0" max="365" /></div>
+              <div class="form-field"><label>폭락 시 신규매수 자동 동결</label><select id="setCrashBuyFreeze"><option value="true">활성 (CRASH 차단)</option><option value="false">비활성</option></select></div>
               <div class="form-field"><label>Dry-Run 모드</label><select id="setDryRun"><option value="true">DRY-RUN 활성</option><option value="false">LIVE 모드</option></select></div>
             </div>
             <button class="primary" onclick="saveSettings()">설정 저장 및 추천 재계산</button>
@@ -566,6 +586,20 @@
       regEl.textContent = `시장 국면: ${m.regime}`;
       regEl.className = `badge ${m.regime === 'RISK_ON' ? 'green' : m.regime === 'RISK_OFF' ? 'red' : 'blue'}`;
       document.getElementById('macroSummary').textContent = m.macro_summary;
+
+      const cs = m.cycle_signal || {};
+      const phaseCls = cs.phase === 'CRASH' ? 'red' : (cs.phase === 'DEFENSIVE' || cs.phase === 'OVERHEAT') ? 'amber' : cs.phase === 'BREAKOUT' ? 'green' : 'blue';
+      document.getElementById('cycleBadges').innerHTML = `
+        <span class="badge ${phaseCls}">국면: ${cs.phase || 'NEUTRAL'}</span>
+        <span class="badge ${(cs.crash_risk_score || 0) >= 65 ? 'red' : 'blue'}">폭락 위험: ${cs.crash_risk_score ?? 0}점</span>
+        <span class="badge ${(cs.surge_score || 0) >= 65 ? 'green' : 'blue'}">상승 돌파: ${cs.surge_score ?? 0}점</span>
+        <span class="badge ${(cs.overheat_score || 0) >= 75 ? 'amber' : 'blue'}">과열(FOMO): ${cs.overheat_score ?? 0}점</span>
+        <span class="badge blue">권장 현금 비중: ${cs.recommended_cash_target_pct ?? 15}%</span>
+        ${cs.buy_freeze_active ? '<span class="badge red">매수 동결 활성</span>' : ''}
+        ${cs.fomo_brake_active ? '<span class="badge amber">FOMO 브레이크 활성</span>' : ''}
+      `;
+      document.getElementById('cycleActionText').textContent = cs.recommended_action || '';
+      document.getElementById('cycleSignalsList').textContent = (cs.signals || []).length ? `감지 신호: ${cs.signals.join(' · ')}` : '';
 
       document.getElementById('indicesGrid').innerHTML = m.indices.map(idx => `
         <div class="stat-card">
@@ -857,7 +891,8 @@
         <span class="badge blue">팀 합산 운용자산: $${Number(fm.total_equity_cad || 0).toLocaleString()} CAD</span>
         <span class="badge ${(fm.firm_return_pct || 0) >= 0 ? 'green' : 'red'}">팀 수익률: ${(fm.firm_return_pct || 0) >= 0 ? '+' : ''}${fm.firm_return_pct || 0}%</span>
         <span class="badge amber">최대 집중 종목: ${fm.top_symbol || '-'} (${fm.top_symbol_pct || 0}% / ${desk.firm_max_single_symbol_pct || 35}%)</span>
-        <span class="badge blue">팀 금일 거래: ${fm.firm_trades_today || 0}/${desk.max_firm_trades_per_day || 12}회</span>
+        <span class="badge blue">팀 금일 거래: ${fm.firm_trades_today || 0}/${desk.max_firm_trades_per_day || 3}회</span>
+        <span class="badge ${(fm.firm_trades_30d || 0) >= (desk.max_firm_trades_per_30d || 12) ? 'red' : 'green'}">CRA 30일 거래: ${fm.firm_trades_30d || 0}/${desk.max_firm_trades_per_30d || 12}회 (최소보유 ${desk.min_holding_days ?? 14}일)</span>
       `;
       const factorEntries = Object.entries(xray.factor_exposure_pct || {});
       document.getElementById('overlapXrayBar').innerHTML = factorEntries.length
@@ -869,6 +904,14 @@
         document.getElementById('deskMaxFactorPct').value = desk.firm_max_factor_pct || 55;
         document.getElementById('deskMaxVolPct').value = desk.firm_max_volatility_pct;
         document.getElementById('deskMaxFirmTrades').value = desk.max_firm_trades_per_day;
+        document.getElementById('deskMaxFirmTrades30d').value = desk.max_firm_trades_per_30d || 12;
+        document.getElementById('deskMinHoldingDays').value = desk.min_holding_days ?? 14;
+        document.getElementById('deskBlockSameDay').value = String(desk.block_same_day_roundtrip ?? true);
+        document.getElementById('deskCraAntiDaytrading').value = String(desk.cra_anti_daytrading_enabled ?? true);
+        document.getElementById('deskCrashGuard').value = String(desk.crash_guard_enabled ?? true);
+        document.getElementById('deskCrashFreezeScore').value = desk.crash_buy_freeze_threshold ?? 65;
+        document.getElementById('deskCrashLiqScore').value = desk.crash_liquidation_threshold ?? 80;
+        document.getElementById('deskTrailingStopPct').value = desk.trailing_stop_pct ?? 8;
         document.getElementById('deskLimitAbove').value = desk.prefer_limit_above_cad;
         document.getElementById('deskRiskVeto').value = String(Boolean(desk.risk_manager?.veto_power));
         document.getElementById('deskCompVeto').value = String(Boolean(desk.compliance_officer?.veto_power));
@@ -980,6 +1023,14 @@
           firm_max_factor_pct: Number(document.getElementById('deskMaxFactorPct').value),
           firm_max_volatility_pct: Number(document.getElementById('deskMaxVolPct').value),
           max_firm_trades_per_day: Number(document.getElementById('deskMaxFirmTrades').value),
+          max_firm_trades_per_30d: Number(document.getElementById('deskMaxFirmTrades30d').value),
+          min_holding_days: Number(document.getElementById('deskMinHoldingDays').value),
+          block_same_day_roundtrip: document.getElementById('deskBlockSameDay').value === 'true',
+          cra_anti_daytrading_enabled: document.getElementById('deskCraAntiDaytrading').value === 'true',
+          crash_guard_enabled: document.getElementById('deskCrashGuard').value === 'true',
+          crash_buy_freeze_threshold: Number(document.getElementById('deskCrashFreezeScore').value),
+          crash_liquidation_threshold: Number(document.getElementById('deskCrashLiqScore').value),
+          trailing_stop_pct: Number(document.getElementById('deskTrailingStopPct').value),
           prefer_limit_above_cad: Number(document.getElementById('deskLimitAbove').value),
           research_analyst: { ...(current.research_analyst || {}), ai_provider: document.getElementById('deskAnalystProvider').value, ai_model: document.getElementById('deskAnalystModel').value },
           risk_manager: { ...(current.risk_manager || {}), veto_power: document.getElementById('deskRiskVeto').value === 'true' },
@@ -1208,6 +1259,10 @@
       document.getElementById('setMaxWeight').value = s.max_single_position_pct;
       document.getElementById('setRiskProfile').value = s.risk_profile;
       document.getElementById('setUsdAccount').value = String(s.ws_has_usd_account);
+      document.getElementById('setCraSafeMode').value = String(s.cra_safe_tfsa_mode ?? true);
+      document.getElementById('setMax30dTrades').value = s.max_30d_trades ?? 12;
+      document.getElementById('setMinHoldingDays').value = s.min_holding_days ?? 14;
+      document.getElementById('setCrashBuyFreeze').value = String(s.crash_buy_freeze_enabled ?? true);
       document.getElementById('setDryRun').value = String(s.dry_run);
       const modeBadge = document.getElementById('modeBadge');
       modeBadge.textContent = (s.dry_run || !s.live_trading_enabled) ? 'DRY-RUN 시뮬레이션' : 'LIVE TRADING 활성';
@@ -1225,6 +1280,10 @@
           max_single_position_pct: Number(document.getElementById('setMaxWeight').value),
           risk_profile: document.getElementById('setRiskProfile').value,
           ws_has_usd_account: document.getElementById('setUsdAccount').value === 'true',
+          cra_safe_tfsa_mode: document.getElementById('setCraSafeMode').value === 'true',
+          max_30d_trades: Number(document.getElementById('setMax30dTrades').value),
+          min_holding_days: Number(document.getElementById('setMinHoldingDays').value),
+          crash_buy_freeze_enabled: document.getElementById('setCrashBuyFreeze').value === 'true',
           dry_run: document.getElementById('setDryRun').value === 'true',
         }),
       });

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from datetime import timedelta
 from typing import Any
 
 from services.api.orchestrator import InvestmentOrchestrator, ProposalError
@@ -23,6 +24,7 @@ from shared.schemas import (
     DeskVerdict,
     FundManagerAgent,
     InstitutionalDeskConfig,
+    MarketCyclePhase,
     MarketOverview,
     MarketRegime,
     OrderSide,
@@ -169,6 +171,7 @@ class FundManagerEngine:
             quote = self.orchestrator.market_provider.get_quote(pos.symbol)
             if quote:
                 pos.market_price = quote.price
+            pos.peak_price = round(max(pos.peak_price or 0.0, pos.avg_cost, pos.market_price), 4)
             pos.market_value = round(pos.quantity * pos.market_price, 2)
             pos.unrealized_pnl = round((pos.market_price - pos.avg_cost) * pos.quantity, 2)
 
@@ -310,16 +313,62 @@ class FundManagerEngine:
     ) -> dict[str, Any] | None:
         """Let a subordinate agent autonomously pick a BUY or SELL candidate within its budget."""
         rec_map = {r.symbol: r for r in recs}
+        desk = self.repo.get_desk_config()
+        sig = overview.cycle_signal
+        now_naive = utc_now().replace(tzinfo=None)
 
-        # 1. Check existing holdings for SELL / profit-taking / stop-loss / RISK_OFF trim
+        # 1. Check existing holdings for SELL / stop-loss / crash liquidation / trailing stop / trim
         for pos in agent.positions:
             rec = rec_map.get(pos.symbol)
             pnl_pct = ((pos.market_price - pos.avg_cost) / pos.avg_cost * 100.0) if pos.avg_cost > 0 else 0.0
             should_sell = False
+            is_emergency_stop_loss = False
+            sell_ratio = 0.5
             reason_tag = ""
+            held_val = self._quote_price_in_currency(
+                pos.market_value, pos.currency, agent.budget_currency, usd_cad_rate
+            )
+            pos_weight = (held_val / agent.total_value) if agent.total_value > 0 else 0.0
+
             if pnl_pct <= -max(6.0, agent.max_drawdown_pct * 0.8):
                 should_sell = True
+                is_emergency_stop_loss = True
                 reason_tag = f"손절 리스크 관리(평가손익 {pnl_pct:.1f}%)"
+            elif (
+                desk.crash_guard_enabled
+                and sig.crash_risk_score >= desk.crash_liquidation_threshold
+                and pos.symbol != "CASH.TO"
+            ):
+                should_sell = True
+                is_emergency_stop_loss = True
+                sell_ratio = 0.75
+                reason_tag = f"시장 폭락 경보(CRASH {sig.crash_risk_score:.0f}점) 방어적 현금화"
+            elif sig.phase == MarketCyclePhase.BREAKOUT:
+                if (
+                    pos.peak_price > pos.avg_cost * 1.05
+                    and pos.market_price <= pos.peak_price * (1.0 - desk.trailing_stop_pct / 100.0)
+                ):
+                    should_sell = True
+                    drop_pct = (1.0 - pos.market_price / max(pos.peak_price, 0.01)) * 100.0
+                    reason_tag = f"트레일링 스탑 수익 잠금(고점 대비 -{drop_pct:.1f}%)"
+            elif (
+                desk.crash_guard_enabled
+                and sig.crash_risk_score >= desk.crash_buy_freeze_threshold
+                and pos.symbol != "CASH.TO"
+                and (pos.asset_type == AssetType.STOCK or (rec is not None and rec.volatility_pct >= 22.0))
+            ):
+                should_sell = True
+                sell_ratio = 0.30
+                reason_tag = f"하락 경계(DEFENSIVE {sig.crash_risk_score:.0f}점) 고변동 비중 축소"
+            elif (
+                sig.overheat_score >= desk.overheat_fomo_threshold
+                and pos.symbol != "CASH.TO"
+                and pos_weight > 0.30
+                and pnl_pct >= 12.0
+            ):
+                should_sell = True
+                sell_ratio = 0.35
+                reason_tag = "단기 과열(OVERHEAT) 부분 수익 잠금 리밸런싱"
             elif pnl_pct >= 18.0 and agent.personality != AgentPersonality.AGGRESSIVE:
                 should_sell = True
                 reason_tag = f"목표 수익 실현(평가수익 {pnl_pct:.1f}%)"
@@ -334,7 +383,15 @@ class FundManagerEngine:
                 reason_tag = f"추천도 하락({rec.score:.1f}%)"
 
             if should_sell and pos.quantity >= 1.0:
-                sell_qty = max(1.0, float(math.floor(pos.quantity * 0.5)))
+                if desk.cra_anti_daytrading_enabled:
+                    if desk.block_same_day_roundtrip and self._has_same_day_opposite_trade(
+                        pos.symbol, OrderSide.SELL
+                    ):
+                        continue
+                    held_days = (now_naive - pos.acquired_at.replace(tzinfo=None)).days
+                    if not is_emergency_stop_loss and held_days < desk.min_holding_days:
+                        continue
+                sell_qty = max(1.0, float(math.floor(pos.quantity * sell_ratio)))
                 sell_qty = min(sell_qty, pos.quantity)
                 est_cost = round(
                     self._quote_price_in_currency(
@@ -356,9 +413,14 @@ class FundManagerEngine:
                     "estimated_cost_in_budget": est_cost,
                     "rec": rec,
                     "rationale": rationale,
+                    "is_emergency_stop_loss": is_emergency_stop_loss,
                 }
 
-        # 2. Evaluate BUY candidates within allowed universe and budget
+        # 2. Evaluate BUY candidates within allowed universe, budget, and 5-stage market cycle
+        crash_buy_freeze = desk.crash_guard_enabled and sig.crash_risk_score >= desk.crash_buy_freeze_threshold
+        overheat_fomo = sig.overheat_score >= desk.overheat_fomo_threshold
+        is_breakout = sig.surge_score >= desk.surge_breakout_threshold and sig.crash_risk_score < 40.0
+
         candidates: list[tuple[float, Recommendation]] = []
         for rec in recs:
             if not rec.tfsa_eligible or not rec.wealthsimple_tradable:
@@ -367,7 +429,17 @@ class FundManagerEngine:
                 continue
             if rec.currency not in agent.allowed_currencies:
                 continue
+            if crash_buy_freeze and rec.symbol != "CASH.TO":
+                continue
+            if (
+                desk.cra_anti_daytrading_enabled
+                and desk.block_same_day_roundtrip
+                and self._has_same_day_opposite_trade(rec.symbol, OrderSide.BUY)
+            ):
+                continue
             adj = self._personality_adjusted_score(agent, rec)
+            if is_breakout and rec.symbol != "CASH.TO":
+                adj = round(min(100.0, adj + 3.0), 1)
             if adj >= agent.min_recommendation_score:
                 candidates.append((adj, rec))
 
@@ -392,15 +464,17 @@ class FundManagerEngine:
                 if agent.total_value > 0 and (held_val / agent.total_value) > 0.55 and len(candidates) > 1:
                     continue
 
+            eff_budget = max_trade_budget * (0.5 if (overheat_fomo and rec.symbol != "CASH.TO") else 1.0)
             unit_price_in_budget = self._quote_price_in_currency(
                 rec.current_price, rec.currency, agent.budget_currency, usd_cad_rate
             )
             if unit_price_in_budget <= 0:
                 continue
-            qty = float(math.floor(max_trade_budget / unit_price_in_budget))
+            qty = float(math.floor(eff_budget / unit_price_in_budget))
             if qty < 1.0:
                 continue
             est_cost = round(qty * unit_price_in_budget, 2)
+            cycle_tag = f" · 국면 {sig.phase.value}" + ("(FOMO 50% 축소)" if (overheat_fomo and rec.symbol != "CASH.TO") else "")
             rationale = self._build_agent_rationale(
                 agent,
                 rec.symbol,
@@ -408,7 +482,7 @@ class FundManagerEngine:
                 qty,
                 rec,
                 overview,
-                f"성향({agent.personality.value}) 보정 추천도 {adj_score:.1f}%",
+                f"성향({agent.personality.value}) 보정 추천도 {adj_score:.1f}%{cycle_tag}",
             )
             return {
                 "symbol": rec.symbol,
@@ -437,6 +511,7 @@ class FundManagerEngine:
         prompt = (
             f"너는 '{agent.name}' ({agent.personality.value} 성향) 펀드매니저다. "
             f"현재 {overview.regime.value} 장세에서 {symbol} {side.value} {qty:g}주({trigger})를 "
+            "CRA TFSA 데이트레이딩 금지(비과세 지위 유지를 위한 장기·스윙 매매) 원칙을 준수하며 "
             f"대장 에이전트에게 승인 요청하는 이유를 한국어 2문장으로 작성하라. 지시사항: {agent.custom_instructions}"
         )
         ai_text = self.model_registry.generate_text(
@@ -447,7 +522,7 @@ class FundManagerEngine:
         score_str = f"기본 추천도 {rec.score:.1f}%, " if rec else ""
         return (
             f"[{agent.name}] {trigger} 기준에 따라 {symbol} {side.value} {qty:g}주를 요청합니다. "
-            f"({score_str}시장 국면 {overview.regime.value}, 가용 현금 {agent.cash_balance:,.2f} {agent.budget_currency.value})"
+            f"({score_str}CRA 비데이트레이딩 원칙·국면 {overview.regime.value}, 가용 현금 {agent.cash_balance:,.2f} {agent.budget_currency.value})"
         )
 
     def chief_consult(
@@ -463,7 +538,27 @@ class FundManagerEngine:
         rec: Recommendation | None = proposal.get("rec")
         symbol: str = proposal["symbol"]
 
-        # Deterministic Chief Risk Gate
+        # Deterministic Chief Risk & CRA Gate
+        desk = self.repo.get_desk_config()
+        if desk.cra_anti_daytrading_enabled:
+            if desk.block_same_day_roundtrip and self._has_same_day_opposite_trade(symbol, side):
+                return (
+                    ChiefDecision.REJECTED,
+                    f"[대장 반려 - CRA] {symbol} 당일 반대 매매(왕복 데이트레이딩)는 TFSA 비과세 유지를 위해 불허합니다.",
+                )
+            firm_trades_30d = self._count_firm_trades_30d(sum(a.trades_today for a in self.repo.list_agents()))
+            if firm_trades_30d >= desk.max_firm_trades_per_30d:
+                return (
+                    ChiefDecision.REJECTED,
+                    f"[대장 반려 - CRA] 팀 30일 누적 거래({firm_trades_30d}회)가 TFSA 안전 상한({desk.max_firm_trades_per_30d}회)에 도달했습니다.",
+                )
+        if desk.crash_guard_enabled and (
+            overview.cycle_signal.crash_risk_score >= desk.crash_buy_freeze_threshold
+        ) and side == OrderSide.BUY and symbol != "CASH.TO":
+            return (
+                ChiefDecision.REJECTED,
+                f"[대장 반려 - 폭락방어] 시장 사이클 {overview.cycle_signal.phase.value}(위험도 {overview.cycle_signal.crash_risk_score:.0f}점)로 회복 시까지 CASH.TO 외 신규 매수를 불허합니다.",
+            )
         if agent.trades_today >= agent.max_daily_trades:
             return (
                 ChiefDecision.REJECTED,
@@ -508,15 +603,17 @@ class FundManagerEngine:
 
         # Optional Chief LLM commentary
         prompt = (
-            f"너는 총괄 대장 에이전트({chief.name})다. 부하 '{agent.name}'의 {symbol} {side.value} "
+            f"너는 총괄 대장 에이전트({chief.name})다. 현재 5단계 시장 사이클은 {overview.cycle_signal.phase.value}다. "
+            f"부하 '{agent.name}'의 {symbol} {side.value} "
             f"{proposal['quantity']:g}주 요청({proposal['agent_rationale'] if 'agent_rationale' in proposal else proposal['rationale']})을 "
-            f"리스크 점검 후 승인하면서 한국어 1~2문장 코멘트를 작성하라. 지시: {chief.custom_instructions}"
+            "CRA TFSA 데이트레이딩 과세 오인 방지(최소 보유기간 및 월간 빈도 준수) 및 리스크 점검 후 승인하면서 "
+            f"한국어 1~2문장 코멘트를 작성하라. 지시: {chief.custom_instructions}"
         )
         ai_opinion = self.model_registry.generate_text(
             chief.ai_provider, chief.ai_model, prompt, max_tokens=140
         )
         opinion = ai_opinion or (
-            f"[대장 승인] 예산·손실한도·TFSA 규정 점검 통과. "
+            f"[대장 승인 · {overview.cycle_signal.phase.value}] 예산·손실한도·CRA 비데이트레이딩 TFSA 규정 점검 통과. "
             f"{symbol} {side.value} {proposal['quantity']:g}주 집행을 승인합니다."
         )
         return ChiefDecision.APPROVED, opinion
@@ -563,6 +660,7 @@ class FundManagerEngine:
                 )
                 existing.quantity = round(total_qty, 4)
                 existing.market_price = price
+                existing.peak_price = round(max(existing.peak_price or 0.0, price), 4)
             else:
                 agent.positions.append(
                     AgentPosition(
@@ -574,6 +672,7 @@ class FundManagerEngine:
                         avg_cost=price,
                         market_price=price,
                         market_value=round(qty * price, 2),
+                        peak_price=price,
                     )
                 )
         else:
@@ -607,8 +706,30 @@ class FundManagerEngine:
 
         return True, f"[{mode_label}] {symbol} {side.value} {qty:g}주 완료", ""
 
+    def _has_same_day_opposite_trade(self, symbol: str, side: OrderSide) -> bool:
+        """Check whether the same symbol had an opposite-side execution today (CRA day-trading guard)."""
+        today = utc_now().date()
+        for c in self.repo.list_consultations(limit=100):
+            if c.symbol == symbol and c.executed and c.side != side and c.created_at.date() == today:
+                return True
+        for p in self.repo.list_proposals():
+            dt = p.executed_at or p.created_at
+            if p.symbol == symbol and p.status.value == "EXECUTED" and p.side != side and dt.date() == today:
+                return True
+        return False
+
+    def _count_firm_trades_30d(self, firm_trades_today: int) -> int:
+        """Count executed team consultations over the trailing 30 days."""
+        cutoff = utc_now().replace(tzinfo=None) - timedelta(days=30)
+        count = sum(
+            1
+            for c in self.repo.list_consultations(limit=300)
+            if c.executed and c.created_at.replace(tzinfo=None) >= cutoff
+        )
+        return max(count, firm_trades_today)
+
     def compute_firm_metrics(self, usd_cad_rate: float) -> dict[str, Any]:
-        """Compute cross-PM firm-wide exposure, AUM in CAD, and daily trade totals."""
+        """Compute cross-PM firm-wide exposure, AUM in CAD, and CRA trade frequency totals."""
         agents = self.repo.list_agents()
         total_allocated_cad = 0.0
         total_equity_cad = 0.0
@@ -645,11 +766,13 @@ class FundManagerEngine:
             if total_allocated_cad > 0
             else 0.0
         )
+        firm_trades_30d = self._count_firm_trades_30d(firm_trades_today)
         return {
             "total_allocated_cad": round(total_allocated_cad, 2),
             "total_equity_cad": round(total_equity_cad, 2),
             "firm_return_pct": firm_return_pct,
             "firm_trades_today": firm_trades_today,
+            "firm_trades_30d": firm_trades_30d,
             "symbol_exposure_pct": exposure_pct,
             "symbol_values_cad": {k: round(v, 2) for k, v in symbol_val_cad.items()},
             "top_symbol": top_symbol,
@@ -849,6 +972,17 @@ class FundManagerEngine:
         cur_sym_cad = float(firm_metrics["symbol_values_cad"].get(symbol, 0.0))
 
         if side == OrderSide.BUY:
+            if (
+                desk.crash_guard_enabled
+                and overview.cycle_signal.phase == MarketCyclePhase.CRASH
+                and symbol != "CASH.TO"
+            ):
+                verdict = DeskVerdict.VETO if role.veto_power else DeskVerdict.WARN
+                return (
+                    verdict,
+                    f"[리스크 폭락방어 {'거부(VETO)' if verdict == DeskVerdict.VETO else '경고'}] "
+                    f"시장 폭락 경보(CRASH {overview.cycle_signal.crash_risk_score:.0f}점) 중 {symbol} 위험자산 신규 매수를 차단합니다.",
+                )
             post_pct = ((cur_sym_cad + order_val_cad) / total_equity_cad) * 100.0
             if post_pct > desk.firm_max_single_symbol_pct:
                 verdict = DeskVerdict.VETO if role.veto_power else DeskVerdict.WARN
@@ -913,6 +1047,35 @@ class FundManagerEngine:
             return DeskVerdict.PASS, "[준법감시 데스크 비활성]"
 
         symbol = proposal["symbol"]
+        side: OrderSide = proposal["side"]
+        if desk.cra_anti_daytrading_enabled:
+            if desk.block_same_day_roundtrip and self._has_same_day_opposite_trade(symbol, side):
+                verdict = DeskVerdict.VETO if role.veto_power else DeskVerdict.WARN
+                return (
+                    verdict,
+                    f"[준법감시 CRA {'거부(VETO)' if verdict == DeskVerdict.VETO else '경고'}] "
+                    f"{symbol} 당일 반대 매매(왕복 데이트레이딩)는 TFSA 사업소득 과세 위험으로 차단됩니다.",
+                )
+            if side == OrderSide.SELL and not proposal.get("is_emergency_stop_loss"):
+                held_pos = next((p for p in agent.positions if p.symbol == symbol), None)
+                if held_pos:
+                    held_days = (utc_now().replace(tzinfo=None) - held_pos.acquired_at.replace(tzinfo=None)).days
+                    if held_days < desk.min_holding_days:
+                        verdict = DeskVerdict.VETO if role.veto_power else DeskVerdict.WARN
+                        return (
+                            verdict,
+                            f"[준법감시 CRA {'거부(VETO)' if verdict == DeskVerdict.VETO else '경고'}] "
+                            f"{symbol} 보유 기간({held_days}일)이 최소 보유 기준({desk.min_holding_days}일) 미만이라 단기 매매 오인 방지를 위해 매도를 제한합니다.",
+                        )
+            firm_trades_30d = int(firm_metrics.get("firm_trades_30d", 0))
+            if firm_trades_30d >= desk.max_firm_trades_per_30d:
+                verdict = DeskVerdict.VETO if role.veto_power else DeskVerdict.WARN
+                return (
+                    verdict,
+                    f"[준법감시 CRA {'거부(VETO)' if verdict == DeskVerdict.VETO else '경고'}] "
+                    f"팀 30일 누적 거래({firm_trades_30d}회)가 CRA TFSA 안전 상한({desk.max_firm_trades_per_30d}회)에 도달했습니다.",
+                )
+
         if firm_metrics["firm_trades_today"] >= desk.max_firm_trades_per_day:
             verdict = DeskVerdict.VETO if role.veto_power else DeskVerdict.WARN
             return (

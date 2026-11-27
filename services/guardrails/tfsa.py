@@ -8,6 +8,8 @@ from shared.schemas import (
     GuardrailIssue,
     GuardrailResult,
     GuardrailStatus,
+    MarketCyclePhase,
+    MarketSignalAssessment,
     OrderSide,
     PortfolioSettings,
     TFSAAccountSnapshot,
@@ -28,6 +30,8 @@ class TFSAGuardrailEvaluator:
         account: TFSAAccountSnapshot,
         settings: PortfolioSettings,
         requires_new_contribution: bool = False,
+        same_day_opposite_trade: bool = False,
+        cycle_signal: MarketSignalAssessment | None = None,
     ) -> tuple[GuardrailResult, float, float]:
         """Return (GuardrailResult, estimated_total_cad, estimated_fx_fee_cad)."""
         issues: list[GuardrailIssue] = []
@@ -172,18 +176,85 @@ class TFSAGuardrailEvaluator:
                 )
             )
 
-        # 5. CRA frequent-trading (business income) check
-        if account.recent_30d_trades >= 10:
+        # 5. CRA frequent-trading & day-trading (business income reclassification) checks
+        if settings.cra_safe_tfsa_mode and same_day_opposite_trade:
+            issues.append(
+                GuardrailIssue(
+                    code="CRA_SAME_DAY_ROUNDTRIP",
+                    severity=GuardrailStatus.BLOCK,
+                    message=(
+                        f"{quote.symbol} 종목은 금일 이미 반대 방향 매매가 체결되어 "
+                        "CRA TFSA 데이트레이딩(당일 왕복 매매) 방지를 위해 차단되었습니다."
+                    ),
+                )
+            )
+
+        warn_threshold = max(1, int(settings.max_30d_trades * 0.75))
+        if account.recent_30d_trades >= settings.max_30d_trades:
+            severity = GuardrailStatus.BLOCK if settings.cra_safe_tfsa_mode else GuardrailStatus.WARN
+            issues.append(
+                GuardrailIssue(
+                    code="CRA_FREQUENT_TRADING",
+                    severity=severity,
+                    message=(
+                        f"최근 30일 거래 횟수({account.recent_30d_trades}회)가 CRA TFSA 안전 상한"
+                        f"({settings.max_30d_trades}회)에 도달했습니다. "
+                        "데이트레이딩 및 사업소득(Business Income) 과세 오인을 방지하기 위해 거래를 제한합니다."
+                    ),
+                )
+            )
+        elif account.recent_30d_trades >= warn_threshold:
             issues.append(
                 GuardrailIssue(
                     code="CRA_FREQUENT_TRADING",
                     severity=GuardrailStatus.WARN,
                     message=(
-                        f"최근 30일 거래 횟수가 {account.recent_30d_trades}회입니다. "
-                        "TFSA 내 과도한 단기 매매는 CRA 사업소득 과세 위험이 있습니다."
+                        f"최근 30일 거래 횟수가 {account.recent_30d_trades}/{settings.max_30d_trades}회로 "
+                        "CRA TFSA 안전 상한에 근접했습니다. 단기 빈번 매매 자제를 권장합니다."
                     ),
                 )
             )
+
+        # 6. 5-stage Market Cycle Crash Freeze & FOMO Overheat Guard
+        if (
+            cycle_signal is not None
+            and settings.crash_buy_freeze_enabled
+            and side == OrderSide.BUY
+            and quote.symbol != "CASH.TO"
+        ):
+            if cycle_signal.phase == MarketCyclePhase.CRASH:
+                issues.append(
+                    GuardrailIssue(
+                        code="MARKET_CRASH_BUY_FREEZE",
+                        severity=GuardrailStatus.BLOCK,
+                        message=(
+                            f"시장 폭락 경보(CRASH, 위험도 {cycle_signal.crash_risk_score:.0f}점)로 인해 "
+                            f"회복 시점까지 {quote.symbol} 신규 매수가 동결되었습니다. (CASH.TO 대피만 허용)"
+                        ),
+                    )
+                )
+            elif cycle_signal.phase == MarketCyclePhase.DEFENSIVE:
+                issues.append(
+                    GuardrailIssue(
+                        code="MARKET_DEFENSIVE_CAUTION",
+                        severity=GuardrailStatus.WARN,
+                        message=(
+                            f"시장 하락 경계(DEFENSIVE, 위험도 {cycle_signal.crash_risk_score:.0f}점) 상태입니다. "
+                            "안정화 전까지 신규 매수를 자제하고 분할·현금 비중 확보를 권장합니다."
+                        ),
+                    )
+                )
+            elif cycle_signal.phase == MarketCyclePhase.OVERHEAT:
+                issues.append(
+                    GuardrailIssue(
+                        code="MARKET_OVERHEAT_FOMO_WARN",
+                        severity=GuardrailStatus.WARN,
+                        message=(
+                            f"시장 단기 과열(OVERHEAT, 과열도 {cycle_signal.overheat_score:.0f}점) 구간입니다. "
+                            "추격 매수(FOMO) 비중을 줄이고 분할 접근하세요."
+                        ),
+                    )
+                )
 
         if any(i.severity == GuardrailStatus.BLOCK for i in issues):
             final_status = GuardrailStatus.BLOCK

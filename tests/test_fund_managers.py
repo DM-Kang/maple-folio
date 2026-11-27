@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from pathlib import Path
 import tempfile
 import unittest
@@ -26,6 +27,8 @@ from shared.schemas import (
     DeskVerdict,
     FundManagerAgent,
     InstitutionalDeskConfig,
+    OrderSide,
+    utc_now,
 )
 from shared.storage import InvestmentRepository
 
@@ -256,6 +259,85 @@ class FundManagerTests(unittest.TestCase):
             self.assertEqual(c2["chief_decision"], ChiefDecision.APPROVED.value)
             self.assertEqual(c2["compliance_verdict"], DeskVerdict.VETO.value)
             self.assertFalse(c2["executed"])
+
+    def test_cra_anti_daytrading_holding_period_and_same_day_roundtrip_veto(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            settings = Settings(MAPLE_HOME=home, MAPLE_DRY_RUN=True, MAPLE_LIVE_MARKET_DATA=False)
+            repo = InvestmentRepository(db_path=home / "cra_fm.db", settings=settings)
+            orch = InvestmentOrchestrator(repo=repo, settings=settings)
+            engine = FundManagerEngine(repo=repo, orchestrator=orch)
+            overview, recs = orch.ensure_seeded_intelligence()
+            xeqt = next(r for r in recs if r.symbol == "XEQT.TO")
+
+            # Position acquired 2 days ago (< min_holding_days=14) with +25% gain (non-emergency profit take)
+            recent_pos = AgentPosition(
+                symbol="XEQT.TO",
+                name=xeqt.name,
+                asset_type=xeqt.asset_type,
+                currency=xeqt.currency,
+                quantity=20.0,
+                avg_cost=28.0,
+                market_price=xeqt.current_price,
+                market_value=round(20.0 * xeqt.current_price, 2),
+                acquired_at=utc_now() - timedelta(days=2),
+            )
+            agent = FundManagerAgent(
+                name="단타 방지 테스트 PM",
+                personality=AgentPersonality.BALANCED,
+                budget_currency=Currency.CAD,
+                allocated_budget=5000.0,
+                cash_balance=4000.0,
+                total_value=round(4000.0 + recent_pos.market_value, 2),
+                peak_value=round(4000.0 + recent_pos.market_value, 2),
+                positions=[recent_pos],
+                allowed_currencies=[Currency.CAD],
+            )
+            repo.save_agent(agent)
+            desk = InstitutionalDeskConfig(min_holding_days=14, max_firm_trades_per_30d=12)
+            repo.save_desk_config(desk)
+
+            # 1. PM itself skips short-term profit-taking SELL (< 14 days held)
+            prop = engine.decide_for_agent(agent, overview, recs, overview.usd_cad_rate)
+            self.assertIsNotNone(prop)
+            assert prop is not None
+            self.assertEqual(prop["side"], OrderSide.BUY)
+
+            # 2. Compliance Officer independently VETOes a premature SELL (< 14 days held)
+            firm_metrics = engine.compute_firm_metrics(overview.usd_cad_rate)
+            self.assertIn("firm_trades_30d", firm_metrics)
+            verdict_hold, msg_hold = engine.compliance_officer_review(
+                desk,
+                agent,
+                {
+                    "symbol": "XEQT.TO",
+                    "side": OrderSide.SELL,
+                    "currency": Currency.CAD,
+                    "is_emergency_stop_loss": False,
+                },
+                firm_metrics,
+                xeqt,
+            )
+            self.assertEqual(verdict_hold, DeskVerdict.VETO)
+            self.assertIn("최소 보유 기준", msg_hold)
+
+            # 3. Execute 1 BUY cycle, then verify Compliance Officer VETOes same-day SELL round-trip
+            res = engine.run_cycle(agent_id=agent.agent_id)
+            executed_c = next(c for c in res["consultations"] if c["executed"])
+            verdict_rt, msg_rt = engine.compliance_officer_review(
+                desk,
+                agent,
+                {
+                    "symbol": executed_c["symbol"],
+                    "side": OrderSide.SELL,
+                    "currency": Currency(executed_c["currency"]),
+                    "is_emergency_stop_loss": False,
+                },
+                engine.compute_firm_metrics(overview.usd_cad_rate),
+                next(r for r in recs if r.symbol == executed_c["symbol"]),
+            )
+            self.assertEqual(verdict_rt, DeskVerdict.VETO)
+            self.assertIn("반대 매매", msg_rt)
 
 
 if __name__ == "__main__":

@@ -41,9 +41,13 @@
 ### 2.6 단일 종목 과집중 방지 (`WARN`)
 - 매수 후 해당 종목의 평가 비중이 `MAX_SINGLE_POSITION_PCT`(기본 `25%`)를 초과할 경우 집중 리스크 경고를 표시합니다.
 
-### 2.7 CRA 빈번한 매매(Day Trading / Business Income) 리스크 (`WARN`)
-- TFSA를 단타·고빈도 매매(Day Trading) 수단으로 활용하면 CRA가 투자 수익을 면세가 아닌 **사업 소득(Business Income)**으로 간주하여 과세할 수 있습니다.
-- 최근 30일 거래 횟수(`recent_30d_trades`)가 임계치(기본 10회) 이상이면 주의 경고를 표시합니다.
+### 2.7 CRA 데이트레이딩(Day Trading) / 사업소득 오인 방지 (`BLOCK` / `WARN` / `VETO`)
+- CRA(캐나다 국세청)는 TFSA를 단타·고빈도 매매(Day Trading) 수단으로 활용할 경우, 투자 수익을 면세가 아닌 **사업 소득(Business Income)**으로 재분류하여 전액 과세할 수 있습니다.
+- `MapleFolio`는 수동 주문과 자율 펀드매니저 팀 모두에 아래 CRA 안전 가드레일을 기본 적용합니다:
+  1. **당일 왕복 매매(Same-Day Round-Trip) 금지 (`CRA_SAME_DAY_ROUNDTRIP`)**: 동일 종목에 대해 같은 날 매수 후 매도(또는 매도 후 매수)가 발생하지 않도록 `BLOCK`/`VETO` 처리합니다.
+  2. **최소 보유 기간(Min Holding Period, 기본 `14일`) 준수 (`CRA_MIN_HOLDING_PERIOD`)**: 보유 기간이 `min_holding_days` 미만인 포지션의 일상적 익절/리밸런싱 매도를 자제·차단합니다 (손실 한도를 넘긴 긴급 손절만 예외 허용).
+  3. **일일·30일 거래 빈도 상한 (`CRA_FREQUENT_TRADING` / `CRA_30D_FREQUENCY`)**: 최근 30일 누적 거래 횟수가 `max_30d_trades`(기본 `12회`)의 75% 도달 시 `WARN`, 상한 도달 시 `BLOCK`/`VETO` 처리하며, 팀 일일 상한은 기본 `3회/일`로 보수적 제한합니다.
+  4. **AI 프롬프트 내재화**: 부하 펀드매니저, 대장 CIO, 리서치·준법감시 에이전트 프롬프트에 "TFSA 장기·스윙 투자 원칙 준수"를 기본 맥락으로 전달합니다.
 
 ---
 

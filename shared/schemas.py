@@ -55,6 +55,28 @@ class MarketRegime(str, Enum):
     RISK_OFF = "RISK_OFF"
 
 
+class MarketCyclePhase(str, Enum):
+    CRASH = "CRASH"
+    DEFENSIVE = "DEFENSIVE"
+    NEUTRAL = "NEUTRAL"
+    BREAKOUT = "BREAKOUT"
+    OVERHEAT = "OVERHEAT"
+
+
+class MarketSignalAssessment(BaseModel):
+    """5-stage market cycle assessment for crash protection and surge/FOMO discipline."""
+
+    phase: MarketCyclePhase = MarketCyclePhase.NEUTRAL
+    crash_risk_score: float = Field(default=0.0, ge=0.0, le=100.0)
+    surge_score: float = Field(default=0.0, ge=0.0, le=100.0)
+    overheat_score: float = Field(default=0.0, ge=0.0, le=100.0)
+    buy_freeze_active: bool = False
+    fomo_brake_active: bool = False
+    recommended_cash_target_pct: float = Field(default=15.0, ge=0.0, le=100.0)
+    recommended_action: str = ""
+    signals: list[str] = Field(default_factory=list)
+
+
 class Sentiment(str, Enum):
     BULLISH = "BULLISH"
     NEUTRAL = "NEUTRAL"
@@ -113,6 +135,7 @@ class MarketOverview(BaseModel):
 
     snapshot_id: str = Field(default_factory=lambda: f"mkt_{uuid4().hex[:10]}")
     regime: MarketRegime
+    cycle_signal: MarketSignalAssessment = Field(default_factory=MarketSignalAssessment)
     macro_summary: str
     usd_cad_rate: float = 1.395
     data_source: str = "BASELINE"
@@ -320,6 +343,10 @@ class PortfolioSettings(BaseModel):
     ws_has_usd_account: bool = False
     risk_profile: str = "BALANCED"
     require_cash_check: bool = True
+    cra_safe_tfsa_mode: bool = True
+    max_30d_trades: int = Field(default=12, ge=1, le=200)
+    min_holding_days: int = Field(default=14, ge=0, le=365)
+    crash_buy_freeze_enabled: bool = True
 
 
 # === Hierarchical Fund Manager Mode ===
@@ -393,7 +420,17 @@ class InstitutionalDeskConfig(BaseModel):
     firm_max_single_symbol_pct: float = Field(default=35.0, gt=5.0, le=100.0)
     firm_max_volatility_pct: float = Field(default=32.0, gt=5.0, le=100.0)
     firm_max_factor_pct: float = Field(default=55.0, gt=10.0, le=100.0)
-    max_firm_trades_per_day: int = Field(default=12, ge=1, le=200)
+    max_firm_trades_per_day: int = Field(default=3, ge=1, le=200)
+    max_firm_trades_per_30d: int = Field(default=12, ge=1, le=200)
+    min_holding_days: int = Field(default=14, ge=0, le=365)
+    block_same_day_roundtrip: bool = True
+    cra_anti_daytrading_enabled: bool = True
+    crash_guard_enabled: bool = True
+    crash_buy_freeze_threshold: float = Field(default=65.0, ge=20.0, le=95.0)
+    crash_liquidation_threshold: float = Field(default=80.0, ge=40.0, le=100.0)
+    surge_breakout_threshold: float = Field(default=65.0, ge=20.0, le=95.0)
+    overheat_fomo_threshold: float = Field(default=75.0, ge=40.0, le=100.0)
+    trailing_stop_pct: float = Field(default=8.0, ge=2.0, le=30.0)
     prefer_limit_above_cad: float = Field(default=1000.0, gt=0.0)
     max_slippage_bps: float = Field(default=25.0, ge=1.0, le=200.0)
 
@@ -436,6 +473,8 @@ class AgentPosition(BaseModel):
     market_price: float = Field(ge=0.0)
     market_value: float = Field(ge=0.0)
     unrealized_pnl: float = 0.0
+    peak_price: float = Field(default=0.0, ge=0.0)
+    acquired_at: datetime = Field(default_factory=utc_now)
 
 
 class FundManagerAgent(BaseModel):

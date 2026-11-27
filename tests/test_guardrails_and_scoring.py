@@ -2,18 +2,23 @@
 
 from __future__ import annotations
 
+import tempfile
+from pathlib import Path
 import unittest
 
+from services.api.orchestrator import InvestmentOrchestrator
 from services.guardrails.tfsa import TFSAGuardrailEvaluator
 from services.market_data.news import NewsDigestService
 from services.market_data.provider import MarketDataProvider
 from services.recommender.scorer import RecommendationEngine
+from shared.config import Settings
 from shared.schemas import (
     GuardrailStatus,
     OrderSide,
     PortfolioSettings,
     TFSAAccountSnapshot,
 )
+from shared.storage import InvestmentRepository
 
 
 class GuardrailsAndScoringTests(unittest.TestCase):
@@ -94,6 +99,53 @@ class GuardrailsAndScoringTests(unittest.TestCase):
         )
         self.assertEqual(untradable_res.status, GuardrailStatus.BLOCK)
         self.assertIn("WEALTHSIMPLE_UNTRADABLE", {i.code for i in untradable_res.issues})
+
+    def test_cra_same_day_roundtrip_and_30d_limit_block(self) -> None:
+        xeqt = self.provider.get_quote("XEQT.TO")
+        assert xeqt is not None
+
+        # 1. Early WARN at 75% of 30d limit (9 / 12)
+        warn_acc = TFSAAccountSnapshot(cash_cad=5000.0, total_equity_cad=15000.0, recent_30d_trades=9)
+        warn_res, _, _ = self.guardrails.evaluate(
+            quote=xeqt,
+            side=OrderSide.BUY,
+            quantity=5,
+            estimated_price=xeqt.price,
+            usd_cad_rate=1.395,
+            account=warn_acc,
+            settings=self.settings,
+        )
+        self.assertEqual(warn_res.status, GuardrailStatus.WARN)
+        self.assertIn("CRA_FREQUENT_TRADING", {i.code for i in warn_res.issues})
+
+        # 2. Hard BLOCK at max_30d_trades (12 / 12) in CRA-safe mode
+        blk_acc = TFSAAccountSnapshot(cash_cad=5000.0, total_equity_cad=15000.0, recent_30d_trades=12)
+        blk_res, _, _ = self.guardrails.evaluate(
+            quote=xeqt,
+            side=OrderSide.BUY,
+            quantity=5,
+            estimated_price=xeqt.price,
+            usd_cad_rate=1.395,
+            account=blk_acc,
+            settings=self.settings,
+        )
+        self.assertEqual(blk_res.status, GuardrailStatus.BLOCK)
+        self.assertIn("CRA_FREQUENT_TRADING", {i.code for i in blk_res.issues})
+
+        # 3. Same-day round-trip via orchestrator proposal history
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            cfg = Settings(MAPLE_HOME=home, MAPLE_DRY_RUN=True, MAPLE_LIVE_MARKET_DATA=False)
+            repo = InvestmentRepository(db_path=home / "cra.db", settings=cfg)
+            orch = InvestmentOrchestrator(repo=repo, settings=cfg)
+
+            buy_prop = orch.create_order_proposal(symbol="XEQT.TO", side=OrderSide.BUY, quantity=2)
+            orch.decide_proposal(buy_prop.proposal_id, decision="APPROVE", note="CRA test buy")
+            orch.execute_proposal(buy_prop.proposal_id)
+
+            sell_prop = orch.create_order_proposal(symbol="XEQT.TO", side=OrderSide.SELL, quantity=2)
+            self.assertEqual(sell_prop.guardrail.status, GuardrailStatus.BLOCK)
+            self.assertIn("CRA_SAME_DAY_ROUNDTRIP", {i.code for i in sell_prop.guardrail.issues})
 
 
 if __name__ == "__main__":

@@ -124,7 +124,7 @@ class InvestmentOrchestrator:
         if order_type == OrderType.LIMIT and limit_price is None:
             raise ProposalError(400, "지정가(LIMIT) 주문에는 limit_price가 필요합니다.")
 
-        _, recs = self.ensure_seeded_intelligence()
+        overview, recs = self.ensure_seeded_intelligence()
         rec = next((r for r in recs if r.symbol == clean_symbol), None)
         rec_score = rec.score if rec else 0.0
         rationale = rec.rationale if rec else f"{clean_symbol} 수동 주문 제안"
@@ -132,6 +132,15 @@ class InvestmentOrchestrator:
         ps = self.repo.get_portfolio_settings()
         account = self.broker.get_account_snapshot()
         est_price = limit_price if (order_type == OrderType.LIMIT and limit_price is not None) else quote.price
+
+        today = utc_now().date()
+        same_day_opposite = any(
+            p.symbol == quote.symbol
+            and p.status == ProposalStatus.EXECUTED
+            and p.side != side
+            and ((p.executed_at or p.created_at).date() == today)
+            for p in self.repo.list_proposals()
+        )
 
         guardrail_result, total_cad, fx_fee_cad = self.guardrails.evaluate(
             quote=quote,
@@ -142,6 +151,8 @@ class InvestmentOrchestrator:
             account=account,
             settings=ps,
             requires_new_contribution=requires_new_contribution,
+            same_day_opposite_trade=same_day_opposite,
+            cycle_signal=overview.cycle_signal,
         )
 
         proposal = OrderProposal(

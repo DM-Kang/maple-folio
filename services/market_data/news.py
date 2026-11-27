@@ -19,6 +19,7 @@ from shared.schemas import (
     Sentiment,
     utc_now,
 )
+from services.market_data.cycle import evaluate_market_cycle
 from services.market_data.provider import MarketDataProvider
 from services.recommender.llm_analyst import LLMAnalyst
 
@@ -241,8 +242,12 @@ class NewsDigestService:
         else:
             regime = MarketRegime.RISK_OFF
 
+        quotes = self.market_provider.list_universe()
+        cycle_signal = evaluate_market_cycle(indices, sectors, news, quotes)
+
         draft = MarketOverview(
             regime=regime,
+            cycle_signal=cycle_signal,
             macro_summary="",
             usd_cad_rate=usd_cad,
             data_source=news_source,
