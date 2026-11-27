@@ -80,10 +80,10 @@ flowchart LR
 
 ## 4. 컨테이너 및 보안 아키텍처 (Docker Setup)
 
-`ddongle-shopping` 및 `SFC-Studio`의 로컬 퍼스트 보안 강화 컨테이너 구성을 따릅니다.
+로컬 퍼스트(Local-First) 보안 강화 컨테이너 구성을 따릅니다.
 
 - **단일 베이스 이미지 (`Dockerfile`)**: `python:3.12-slim-bookworm` 기반, 비루트 사용자 `maple` (UID `10001`) 실행.
-- **포트 충돌 방지**: `SFC-Studio`(`8765-8766`), `ddongle-shopping`(`8800`, `5432`, `6379`)과 겹치지 않도록 호스트 루프백(`127.0.0.1`) 전용 포트 할당:
+- **호스트 루프백 전용 포트 할당**: 외부 노출을 차단하고 기본 개발 포트와 겹치지 않도록 호스트 루프백(`127.0.0.1`) 전용 포트 매핑:
   - `maple-app`: `127.0.0.1:8810:8000`
   - `postgres` (`pgvector/pgvector:pg16`): `127.0.0.1:5433:5432`
   - `redis` (`redis:7-alpine`): `127.0.0.1:6380:6379`
