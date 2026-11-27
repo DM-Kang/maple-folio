@@ -140,6 +140,58 @@ class PaperTestLabTests(unittest.TestCase):
             self.assertEqual(r250.status_code, 200)
             self.assertEqual(r250.json()["session"]["status"], "COMPLETED")
 
+    def test_per_team_and_all_teams_paper_replay_comparison(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            cfg = Settings(MAPLE_HOME=home, MAPLE_DRY_RUN=True, MAPLE_LIVE_MARKET_DATA=False)
+            repo = InvestmentRepository(db_path=home / "paper_multi_team.db", settings=cfg)
+            app = create_app(settings=cfg, repo=repo)
+            client = TestClient(app)
+
+            # Single preset team replay test
+            single = client.post(
+                "/api/fund-managers/paper-test/replay",
+                json={
+                    "name": "원금보장팀 검증",
+                    "initial_capital_cad": 10000,
+                    "days": 30,
+                    "team_preset_id": "capital_shield",
+                },
+            )
+            self.assertEqual(single.status_code, 200)
+            self.assertEqual(single.json()["session"]["team_id"], "preset:capital_shield")
+            self.assertEqual(single.json()["session"]["team_name"], "원금보장 안정형 팀")
+
+            # Launch 2 concurrent active teams and compare them in batch
+            client.post(
+                "/api/fund-managers/team-presets/capital_shield/apply",
+                json={"total_budget_cad": 10000, "mode": "replace"},
+            )
+            client.post(
+                "/api/fund-managers/team-presets/high_alpha_growth/apply",
+                json={"total_budget_cad": 10000, "mode": "add"},
+            )
+            cmp_active = client.post(
+                "/api/fund-managers/paper-test/replay-all-teams",
+                json={"initial_capital_cad": 10000, "days": 30, "scope": "auto"},
+            )
+            self.assertEqual(cmp_active.status_code, 200)
+            self.assertEqual(cmp_active.json()["scope"], "active")
+            self.assertEqual(len(cmp_active.json()["results"]), 2)
+            self.assertEqual(cmp_active.json()["results"][0]["rank"], 1)
+
+            # Batch compare all 5 curated presets
+            cmp_presets = client.post(
+                "/api/fund-managers/paper-test/replay-all-teams",
+                json={"initial_capital_cad": 10000, "days": 30, "scope": "presets"},
+            )
+            self.assertEqual(cmp_presets.status_code, 200)
+            self.assertEqual(cmp_presets.json()["scope"], "presets")
+            self.assertEqual(len(cmp_presets.json()["results"]), 5)
+            # Persisted in paper-test overview state across refresh
+            overview = client.get("/api/fund-managers/paper-test").json()
+            self.assertEqual(len(overview["last_team_comparison"]["results"]), 5)
+
 
 if __name__ == "__main__":
     unittest.main()

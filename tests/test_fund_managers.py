@@ -640,6 +640,89 @@ class FundManagerTests(unittest.TestCase):
             )
             self.assertEqual(missing_res.status_code, 404)
 
+    def test_multi_team_concurrent_operation_isolation_and_lifecycle(self) -> None:
+        """Multiple preset teams can run concurrently with independent risk limits & controls."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            repo = InvestmentRepository(Path(tmpdir) / "multi_team.db")
+            cfg = Settings(db_path=Path(tmpdir) / "multi_team.db")
+            app = create_app(settings=cfg, repo=repo)
+            client = TestClient(app)
+
+            # Configure subordinate AI model to verify concurrent teams inherit it
+            client.post(
+                "/api/fund-managers/agents",
+                json={
+                    "name": "Seed AI PM",
+                    "personality": "BALANCED",
+                    "ai_provider": "gemini",
+                    "ai_model": "hydrogen-high",
+                    "budget_currency": "CAD",
+                    "allocated_budget": 1000.0,
+                },
+            )
+
+            # Reset/replace with Capital Shield Team #1
+            t1_res = client.post(
+                "/api/fund-managers/team-presets/capital_shield/apply",
+                json={"total_budget_cad": 12000.0, "mode": "replace"},
+            )
+            self.assertEqual(t1_res.status_code, 200)
+            t1 = t1_res.json()["team"]
+
+            # Add High Alpha Growth Team concurrently (mode="add")
+            t2_res = client.post(
+                "/api/fund-managers/team-presets/high_alpha_growth/apply",
+                json={"total_budget_cad": 8000.0, "mode": "add"},
+            )
+            self.assertEqual(t2_res.status_code, 200)
+            t2 = t2_res.json()["team"]
+            self.assertNotEqual(t1["team_instance_id"], t2["team_instance_id"])
+
+            # Both teams and all 6 subordinate agents are active simultaneously
+            teams_res = client.get("/api/fund-managers/teams")
+            self.assertEqual(teams_res.status_code, 200)
+            teams = teams_res.json()["teams"]
+            self.assertEqual(len(teams), 2)
+            state_agents = client.get("/api/fund-managers").json()["agents"]
+            self.assertEqual(len(state_agents), 6)
+            self.assertTrue(
+                all(a["ai_provider"] == "gemini" and a["ai_model"] == "hydrogen-high" for a in state_agents)
+            )
+            # Concurrent team risk parameters stay isolated per team
+            by_id = {x["team_instance_id"]: x for x in teams}
+            self.assertEqual(by_id[t1["team_instance_id"]]["strictness"], "STRICT")
+            self.assertEqual(by_id[t1["team_instance_id"]]["max_drawdown_pct"], 5.0)
+            self.assertEqual(by_id[t2["team_instance_id"]]["strictness"], "FLEXIBLE")
+            self.assertEqual(by_id[t2["team_instance_id"]]["max_drawdown_pct"], 22.0)
+
+            # Pause team 1 -> only team 1 and its 3 agents pause; team 2 remains active
+            pause_res = client.post(
+                f"/api/fund-managers/teams/{t1['team_instance_id']}/status",
+                json={"status": "PAUSED"},
+            )
+            self.assertEqual(pause_res.status_code, 200)
+            self.assertEqual(pause_res.json()["updated_agents"], 3)
+            after_pause_agents = client.get("/api/fund-managers").json()["agents"]
+            t1_statuses = {a["status"] for a in after_pause_agents if a["team_id"] == t1["team_instance_id"]}
+            t2_statuses = {a["status"] for a in after_pause_agents if a["team_id"] == t2["team_instance_id"]}
+            self.assertEqual(t1_statuses, {"PAUSED"})
+            self.assertEqual(t2_statuses, {"ACTIVE"})
+
+            # Run cycle scoped to team 2 only -> only team 2 consultations appear
+            cyc_res = client.post(f"/api/fund-managers/teams/{t2['team_instance_id']}/run-cycle")
+            self.assertEqual(cyc_res.status_code, 200)
+            consults = cyc_res.json()["consultations"]
+            self.assertTrue(all(c["team_id"] == t2["team_instance_id"] for c in consults))
+
+            # Disband team 1 -> team 2 and its 3 agents stay intact
+            del_res = client.delete(f"/api/fund-managers/teams/{t1['team_instance_id']}")
+            self.assertEqual(del_res.status_code, 200)
+            rem_teams = client.get("/api/fund-managers/teams").json()["teams"]
+            self.assertEqual([t["team_instance_id"] for t in rem_teams], [t2["team_instance_id"]])
+            rem_agents = client.get("/api/fund-managers").json()["agents"]
+            self.assertEqual(len(rem_agents), 3)
+            self.assertTrue(all(a["team_id"] == t2["team_instance_id"] for a in rem_agents))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -490,11 +490,31 @@ class AgentPosition(BaseModel):
     acquired_at: datetime = Field(default_factory=utc_now)
 
 
+class FundManagerTeam(BaseModel):
+    """Independent concurrent Fund Manager team with its own risk controls and budget."""
+
+    team_instance_id: str = Field(default_factory=lambda: f"team_{uuid4().hex[:8]}")
+    preset_id: str = "custom"
+    name: str
+    risk_profile: str = "MEDIUM"
+    description: str = ""
+    status: AgentStatus = AgentStatus.ACTIVE
+    allocated_budget_cad: float = Field(default=10000.0, ge=500.0)
+    strictness: ChiefStrictness = ChiefStrictness.BALANCED
+    max_drawdown_pct: float = Field(default=10.0, gt=0.5, le=90.0)
+    ai_min_conviction: float = Field(default=65.0, ge=0.0, le=100.0)
+    trailing_stop_pct: float = Field(default=8.0, ge=2.0, le=30.0)
+    max_trades_per_day: int = Field(default=4, ge=1, le=200)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
 class FundManagerAgent(BaseModel):
     """Subordinate Fund Manager Agent operating within its own allocated CAD/USD budget."""
 
     agent_id: str = Field(default_factory=lambda: f"agt_{uuid4().hex[:10]}")
     name: str
+    team_id: str = ""
+    team_name: str = ""
     personality: AgentPersonality = AgentPersonality.BALANCED
     status: AgentStatus = AgentStatus.ACTIVE
     ai_provider: str = "deterministic"
@@ -535,6 +555,8 @@ class AgentConsultationRecord(BaseModel):
     consultation_id: str = Field(default_factory=lambda: f"cns_{uuid4().hex[:10]}")
     agent_id: str
     agent_name: str
+    team_id: str = ""
+    team_name: str = ""
     symbol: str
     side: OrderSide
     quantity: float = Field(gt=0.0)
@@ -721,6 +743,8 @@ class PaperTestSession(BaseModel):
 
     session_id: str = Field(default_factory=lambda: f"paper_{uuid4().hex[:10]}")
     name: str = "펀드매니저 모의투자 테스트"
+    team_id: str = ""
+    team_name: str = ""
     mode: PaperTestModeType = PaperTestModeType.FORWARD_LIVE
     status: PaperTestStatus = PaperTestStatus.RUNNING
     benchmark_symbol: str = "XEQT.TO"

@@ -405,15 +405,26 @@
         <div class="card" style="margin-bottom:14px;border-left:3px solid var(--accent);">
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
             <div>
-              <strong style="font-size:14px;">큐레이션 펀드매니저 팀 프리셋 (5종 · 원클릭 팀 전환)</strong>
-              <div style="font-size:11.5px;color:var(--muted);margin-top:2px;">성향에 맞는 팀(부하 매니저 구성 + 대장 CIO·리스크 데스크 한도)을 한 번에 적용합니다. 기존에 설정한 AI 모델(Gemini/Claude 등)은 그대로 유지됩니다.</div>
+              <strong style="font-size:14px;">큐레이션 펀드매니저 팀 프리셋 (5종 · 동시 다중 팀 운용 지원)</strong>
+              <div style="font-size:11.5px;color:var(--muted);margin-top:2px;">성향별 팀을 <strong>동시 운용 팀으로 여러 개 추가</strong>하거나 단독 팀으로 전환할 수 있습니다. 각 팀은 독립적인 예산·MDD·트레일링스탑 규정을 따르며 기존 AI 모델 설정은 유지됩니다.</div>
             </div>
             <div style="display:flex;align-items:center;gap:6px;">
-              <label style="margin:0;white-space:nowrap;">팀 총 예산 (CAD)</label>
+              <label style="margin:0;white-space:nowrap;">팀당 예산 (CAD)</label>
               <input id="teamPresetBudget" type="number" min="500" step="500" value="10000" style="width:120px;" />
             </div>
           </div>
           <div id="teamPresetGrid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(265px,1fr));gap:10px;"></div>
+        </div>
+
+        <div class="card" style="margin-bottom:14px;border-left:3px solid var(--blue);">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+            <div>
+              <strong style="font-size:14px;">동시 운용 중인 팀 현황 보드</strong>
+              <span id="activeTeamsCountBadge" class="badge blue" style="margin-left:6px;">0개 팀</span>
+            </div>
+            <div style="font-size:11.5px;color:var(--muted);">각 팀은 독립된 리스크 한도(엄격도·MDD·트레일링스탑)로 병행 운용됩니다.</div>
+          </div>
+          <div id="activeTeamsGrid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(285px,1fr));gap:10px;"></div>
         </div>
 
         <div class="card" style="margin-bottom:14px;border-left:3px solid var(--green);">
@@ -424,7 +435,10 @@
           <div id="presetManagerBar" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;"></div>
         </div>
 
-        <h3 style="margin:0 0 8px;font-size:14px;color:var(--muted);">부하 펀드 매니저 에이전트 (개별 예산 운용)</h3>
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin:0 0 8px;">
+          <h3 style="margin:0;font-size:14px;color:var(--muted);">부하 펀드 매니저 에이전트 (팀별·개별 예산 운용)</h3>
+          <div id="agentTeamFilterBar" style="display:flex;gap:6px;flex-wrap:wrap;"></div>
+        </div>
         <div id="agentGrid" class="rec-grid" style="margin-bottom:16px;"></div>
 
         <div class="two-col">
@@ -436,6 +450,7 @@
             <input id="editAgentId" type="hidden" value="" />
             <div class="form-grid">
               <div class="form-field"><label>에이전트 이름</label><input id="agtName" type="text" placeholder="예: 미국 AI 모멘텀 매니저" /></div>
+              <div class="form-field"><label>소속 팀</label><select id="agtTeamId"><option value="">미배정 (전역 기본)</option></select></div>
               <div class="form-field"><label>투자 성향</label><select id="agtPersonality"></select></div>
               <div class="form-field"><label>AI 제공자</label><select id="agtProvider" onchange="populateModelOptions('agtProvider', 'agtModel')"></select></div>
               <div class="form-field"><label>AI 모델 (실시간 동기화)</label><select id="agtModel"></select></div>
@@ -469,6 +484,7 @@
         <div class="card" style="margin-bottom:14px;border-left:3px solid var(--green);">
           <div class="form-grid">
             <div class="form-field"><label>테스트 이름</label><input id="paperNameInput" type="text" value="실전 투입 전 PM 검증" /></div>
+            <div class="form-field"><label>테스트 대상 팀</label><select id="paperTargetTeam"><option value="">전체 활성 매니저 (합산)</option></select></div>
             <div class="form-field"><label>모의 초기 자본 (CAD)</label><input id="paperCapital" type="number" step="500" min="500" value="10000" /></div>
             <div class="form-field"><label>비교 벤치마크</label><select id="paperBenchmark"><option value="XEQT.TO">XEQT.TO</option><option value="VFV.TO">VFV.TO</option></select></div>
             <div class="form-field"><label>고속 검증 기간</label><select id="paperDays"><option value="30">최근 30 거래일</option><option value="60" selected>최근 60 거래일</option><option value="90">최근 90 거래일</option><option value="180">최근 180 거래일 (약 9개월)</option><option value="250">최근 250 거래일 (1년)</option></select></div>
@@ -477,10 +493,14 @@
             <button id="paperStartBtn" class="approve" onclick="startPaperTest()">실시간 모의투자 시작</button>
             <button id="paperStepBtn" class="primary" style="display:none;" onclick="stepPaperTest()">1사이클 즉시 진행</button>
             <button id="paperFinishBtn" class="danger" style="display:none;" onclick="finishPaperTest()">모의투자 종료 &amp; 학습/리포트 생성</button>
-            <button class="primary" onclick="runPaperReplay()">과거 데이터 고속 검증 (즉시 리포트)</button>
+            <button class="primary" onclick="runPaperReplay()">선택 팀 고속 검증 (즉시 리포트)</button>
+            <button class="approve" onclick="runAllTeamsPaperReplay('auto')">운용 중인 모든 팀 일괄 비교</button>
+            <button onclick="runAllTeamsPaperReplay('presets')">5개 팀 프리셋 전체 비교 테스트</button>
           </div>
           <div id="paperActiveBar" style="display:flex;gap:8px;flex-wrap:wrap;font-size:12px;"></div>
         </div>
+
+        <div id="paperTeamCompareBox" style="margin-bottom:14px;"></div>
 
         <div class="two-col">
           <div class="card">
@@ -1189,6 +1209,8 @@
         const memberPills = (t.members || []).map(m =>
           `<span class="badge" style="font-size:11px;">${m.name} ${m.weight_pct}% (${m.budget_currency})</span>`
         ).join('');
+        const escapedName = t.name.replace(/'/g, "\\'");
+        const instCount = Number(t.active_instance_count || 0);
         return `
           <div class="stat-card" style="display:flex;flex-direction:column;justify-content:space-between;gap:8px;${t.is_active_team ? 'border-color:var(--green);' : ''}">
             <div>
@@ -1196,7 +1218,7 @@
                 <strong style="font-size:13.5px;">${t.name}</strong>
                 <div style="display:flex;gap:4px;flex-wrap:wrap;">
                   <span class="badge ${rs.badge}">${rs.label}</span>
-                  ${t.is_active_team ? '<span class="badge green">현재 구성</span>' : ''}
+                  ${instCount > 0 ? `<span class="badge green">운용 중 ${instCount}팀</span>` : (t.is_active_team ? '<span class="badge green">현재 구성</span>' : '')}
                 </div>
               </div>
               <div style="font-size:11.5px;color:#7dd3fc;margin-top:3px;">${t.subtitle}</div>
@@ -1206,12 +1228,80 @@
                 대장 ${co.strictness || ''} · 전역MDD ${co.global_max_drawdown_pct ?? ''}% · 트레일링스탑 ${do_.trailing_stop_pct ?? ''}% · 일한도 ${do_.max_firm_trades_per_day ?? ''}건
               </div>
             </div>
-            <button class="primary" style="width:100%;" onclick="applyTeamPreset('${t.team_id}', '${t.name.replace(/'/g, "\\'")}')">
-              ${t.is_active_team ? '예산 맞춰 이 팀 재적용' : '이 팀으로 구성하기'}
-            </button>
+            <div style="display:flex;gap:6px;">
+              <button class="approve" style="flex:1;" onclick="applyTeamPreset('${t.team_id}', '${escapedName}', 'add')">+ 동시 운용 추가</button>
+              <button class="primary" onclick="applyTeamPreset('${t.team_id}', '${escapedName}', 'replace')">단독 전환</button>
+            </div>
           </div>
         `;
       }).join('');
+
+      const activeTeams = state.active_teams || [];
+      document.getElementById('activeTeamsCountBadge').textContent = `${activeTeams.length}개 팀`;
+      document.getElementById('activeTeamsGrid').innerHTML = activeTeams.length
+        ? activeTeams.map(tm => {
+            const rs = riskStyleMap[tm.risk_profile] || { badge: 'blue', label: tm.risk_profile };
+            const stCls = tm.status === 'ACTIVE' ? 'green' : 'amber';
+            const retVal = Number(tm.return_pct || 0);
+            return `
+              <div class="stat-card" style="display:flex;flex-direction:column;justify-content:space-between;gap:8px;${tm.status === 'ACTIVE' ? 'border-color:var(--blue);' : 'opacity:0.85;'}">
+                <div>
+                  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;flex-wrap:wrap;">
+                    <strong style="font-size:13.5px;">${tm.name}</strong>
+                    <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                      <span class="badge ${rs.badge}">${rs.label}</span>
+                      <span class="badge ${stCls}">${tm.status === 'ACTIVE' ? '운용 중' : tm.status}</span>
+                    </div>
+                  </div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;font-size:11.5px;margin-top:6px;">
+                    <span class="badge blue">평가 $${Number(tm.live_equity_cad || 0).toLocaleString()} / $${Number(tm.live_allocated_cad || tm.allocated_budget_cad).toLocaleString()} CAD</span>
+                    <span class="badge ${retVal >= 0 ? 'green' : 'red'}">수익 ${retVal >= 0 ? '+' : ''}${retVal}%</span>
+                    <span class="badge">낙폭 ${tm.current_max_drawdown_pct || 0}% / ${tm.max_drawdown_pct}%</span>
+                  </div>
+                  <div style="font-size:11px;color:#cbd5e1;margin-top:5px;">
+                    소속 ${tm.active_agent_count}/${tm.agent_count}명 · ${tm.strictness} · 트레일링 ${tm.trailing_stop_pct}% · 금일 ${tm.trades_today || 0}/${tm.max_trades_per_day}건
+                  </div>
+                </div>
+                <div style="display:flex;gap:5px;flex-wrap:wrap;padding-top:6px;border-top:1px solid var(--border);">
+                  <button class="primary" ${tm.status !== 'ACTIVE' ? 'disabled' : ''} onclick="runTeamCycle('${tm.team_instance_id}')">이 팀 실행</button>
+                  ${tm.status === 'ACTIVE'
+                    ? `<button class="danger" onclick="setTeamStatus('${tm.team_instance_id}', 'PAUSED')">일시정지</button>`
+                    : `<button class="approve" onclick="setTeamStatus('${tm.team_instance_id}', 'ACTIVE')">재개</button>`}
+                  <button onclick="setAgentTeamFilter('${tm.team_instance_id}')">매니저 보기</button>
+                  <button onclick="deleteTeam('${tm.team_instance_id}', '${tm.name.replace(/'/g, "\\'")}')">해산</button>
+                </div>
+              </div>
+            `;
+          }).join('')
+        : '<div style="color:var(--muted);font-size:12px;">아직 생성된 팀 인스턴스가 없습니다. 위 팀 프리셋에서 "+ 동시 운용 추가" 또는 "단독 전환"을 눌러 여러 팀을 병행 운용해 보세요.</div>';
+
+      const teamSel = document.getElementById('agtTeamId');
+      if (teamSel) {
+        const curTeamVal = loadFieldDraft('agtTeamId') || teamSel.value || '';
+        teamSel.innerHTML = '<option value="">미배정 (전역 기본)</option>' +
+          activeTeams.map(tm => `<option value="${tm.team_instance_id}">${tm.name} (${tm.risk_profile})</option>`).join('');
+        if (curTeamVal && activeTeams.some(tm => tm.team_instance_id === curTeamVal)) {
+          teamSel.value = curTeamVal;
+        }
+      }
+
+      const paperTargetSel = document.getElementById('paperTargetTeam');
+      if (paperTargetSel) {
+        const curPaperTarget = loadFieldDraft('paperTargetTeam') || paperTargetSel.value || '';
+        const activeOpts = activeTeams.map(tm =>
+          `<option value="active:${tm.team_instance_id}">[운용 중] ${tm.name} (${tm.risk_profile})</option>`
+        ).join('');
+        const presetOpts = (state.team_presets || []).map(tp =>
+          `<option value="preset:${tp.team_id}">[프리셋] ${tp.name} (${tp.risk_profile})</option>`
+        ).join('');
+        paperTargetSel.innerHTML =
+          '<option value="">전체 활성 매니저 (합산)</option>' +
+          (activeOpts ? `<optgroup label="현재 동시 운용 중인 팀">${activeOpts}</optgroup>` : '') +
+          `<optgroup label="큐레이션 팀 프리셋">${presetOpts}</optgroup>`;
+        if (curPaperTarget && [...paperTargetSel.options].some(o => o.value === curPaperTarget)) {
+          paperTargetSel.value = curPaperTarget;
+        }
+      }
 
       document.getElementById('presetManagerBar').innerHTML = (state.presets || []).map(p => `
         <div class="stat-card" style="display:flex;flex-direction:column;justify-content:space-between;gap:6px;">
@@ -1288,13 +1378,36 @@
       pSel.innerHTML = (state.personalities || []).map(p => `<option value="${p.code}">${p.label} — ${p.description}</option>`).join('');
       if (prevPers) pSel.value = prevPers;
 
-      document.getElementById('agentGrid').innerHTML = (state.agents || []).map(a => {
+      if (window.ACTIVE_TEAM_FILTER === undefined) {
+        window.ACTIVE_TEAM_FILTER = localStorage.getItem('maple_active_team_filter') || 'ALL';
+      }
+      const allAgents = state.agents || [];
+      if (window.ACTIVE_TEAM_FILTER !== 'ALL' && window.ACTIVE_TEAM_FILTER !== 'UNASSIGNED' && !activeTeams.some(t => t.team_instance_id === window.ACTIVE_TEAM_FILTER)) {
+        window.ACTIVE_TEAM_FILTER = 'ALL';
+      }
+      const unassignedCount = allAgents.filter(a => !a.team_id).length;
+      const filterButtons = [
+        { id: 'ALL', label: `전체 (${allAgents.length})` },
+        ...activeTeams.map(tm => ({ id: tm.team_instance_id, label: `${tm.name} (${tm.agent_count})` })),
+        ...(unassignedCount > 0 ? [{ id: 'UNASSIGNED', label: `미배정 (${unassignedCount})` }] : []),
+      ];
+      document.getElementById('agentTeamFilterBar').innerHTML = filterButtons.map(fb =>
+        `<button class="${window.ACTIVE_TEAM_FILTER === fb.id ? 'primary' : ''}" style="padding:4px 9px;font-size:11.5px;" onclick="setAgentTeamFilter('${fb.id}')">${fb.label}</button>`
+      ).join('');
+
+      const visibleAgents = allAgents.filter(a => {
+        if (window.ACTIVE_TEAM_FILTER === 'ALL') return true;
+        if (window.ACTIVE_TEAM_FILTER === 'UNASSIGNED') return !a.team_id;
+        return a.team_id === window.ACTIVE_TEAM_FILTER;
+      });
+
+      document.getElementById('agentGrid').innerHTML = visibleAgents.map(a => {
         const statusCls = a.status === 'ACTIVE' ? 'green' : a.status === 'SUSPENDED_BY_CHIEF' ? 'red' : 'amber';
         const posSummary = (a.positions || []).length ? a.positions.map(p => `${p.symbol} ${p.quantity}주 ($${p.market_value.toLocaleString()})`).join(', ') : '보유 없음';
         return `
           <div class="rec-card">
             <div class="rec-top">
-              <div><div class="rec-symbol">${a.name}</div><div class="rec-name">${a.personality} · ${a.ai_provider}${a.ai_model ? ':' + a.ai_model : ''}</div></div>
+              <div><div class="rec-symbol">${a.name}</div><div class="rec-name">${a.personality} · ${a.ai_provider}${a.ai_model ? ':' + a.ai_model : ''} ${a.team_name ? `<span class="badge blue" style="margin-left:4px;">${a.team_name}</span>` : ''}</div></div>
               <span class="badge ${statusCls}">${a.status === 'SUSPENDED_BY_CHIEF' ? '대장 중지됨' : a.status}</span>
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;font-size:12px;">
@@ -1323,7 +1436,7 @@
             return `
             <div class="card">
               <div style="display:flex;justify-content:space-between;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:6px;">
-                <strong>${c.agent_name} → ${c.symbol} ${c.side} ${c.quantity}주 ($${c.estimated_cost.toLocaleString()})</strong>
+                <strong>${c.team_name ? `[${c.team_name}] ` : ''}${c.agent_name} → ${c.symbol} ${c.side} ${c.quantity}주 ($${c.estimated_cost.toLocaleString()})</strong>
                 <div style="display:flex;gap:4px;flex-wrap:wrap;">
                   <span class="badge ${c.chief_decision === 'APPROVED' ? 'green' : 'red'}">CIO: ${c.chief_decision}</span>
                   <span class="badge ${rBadge}">RISK: ${c.risk_verdict}</span>
@@ -1440,23 +1553,56 @@
       await Promise.all([loadFundManagers(), loadPaperLab()]);
     }
 
-    async function applyTeamPreset(teamId, teamName) {
+    async function applyTeamPreset(teamId, teamName, mode = 'add') {
       const budget = Math.max(500, Number(document.getElementById('teamPresetBudget')?.value || 10000));
-      if (!confirm(`'${teamName}' 프리셋(총 예산 $${budget.toLocaleString()} CAD)을 적용할까요?\n현재 부하 매니저 구성과 대장·리스크 데스크 한도가 새 팀 기준으로 재편됩니다 (기존 AI 모델 설정은 유지).`)) {
+      const confirmMsg = mode === 'add'
+        ? `'${teamName}' 팀(예산 $${budget.toLocaleString()} CAD)을 현재 운용 중인 팀들과 함께 동시 운용 팀으로 추가할까요? (기존 AI 모델 유지)`
+        : `'${teamName}' 프리셋(총 예산 $${budget.toLocaleString()} CAD)으로 단독 전환할까요?\n기존 팀·부하 매니저를 교체하고 대장·리스크 데스크 한도를 새 팀 기준으로 덮어씁니다.`;
+      if (!confirm(confirmMsg)) {
         return;
       }
       const res = await api(`/api/fund-managers/team-presets/${teamId}/apply`, {
         method: 'POST',
-        body: JSON.stringify({ total_budget_cad: budget }),
+        body: JSON.stringify({ total_budget_cad: budget, mode }),
       });
-      clearFormDrafts([
-        'chiefStrictness', 'chiefMaxDd', 'chiefAutoSuspend', 'chiefAiGateEnabled',
-        'chiefAiMinConviction', 'chiefFireThreshold',
-        'deskMaxSymbolPct', 'deskMaxFactorPct', 'deskMaxVolPct', 'deskMaxFirmTrades',
-        'deskMinHoldingDays', 'deskCrashFreezeScore', 'deskCrashLiqScore', 'deskTrailingStopPct',
-      ]);
-      showToast(`'${res.team?.name || teamName}' 팀 구성을 완료했습니다 (부하 ${(res.agents || []).length}명).`);
-      await Promise.all([loadFundManagers(true), loadPaperLab(), loadAudit()]);
+      if (mode === 'replace') {
+        clearFormDrafts([
+          'chiefStrictness', 'chiefMaxDd', 'chiefAutoSuspend', 'chiefAiGateEnabled',
+          'chiefAiMinConviction', 'chiefFireThreshold',
+          'deskMaxSymbolPct', 'deskMaxFactorPct', 'deskMaxVolPct', 'deskMaxFirmTrades',
+          'deskMinHoldingDays', 'deskCrashFreezeScore', 'deskCrashLiqScore', 'deskTrailingStopPct',
+        ]);
+      }
+      showToast(`'${res.team?.name || teamName}' 팀 ${mode === 'add' ? '동시 운용 추가' : '전환'} 완료 (부하 ${(res.agents || []).length}명).`);
+      await Promise.all([loadFundManagers(mode === 'replace'), loadPaperLab(), loadAudit()]);
+    }
+
+    function setAgentTeamFilter(filterId) {
+      window.ACTIVE_TEAM_FILTER = filterId || 'ALL';
+      localStorage.setItem('maple_active_team_filter', window.ACTIVE_TEAM_FILTER);
+      loadFundManagers(false);
+    }
+
+    async function runTeamCycle(teamInstanceId) {
+      const res = await api(`/api/fund-managers/teams/${teamInstanceId}/run-cycle`, { method: 'POST' });
+      showToast(`팀 사이클 완료: 협의 ${res.consultations_count}건 · 감시 이벤트 ${res.supervision_events_count}건`);
+      await Promise.all([loadFundManagers(false), loadProposals(), loadAudit()]);
+    }
+
+    async function setTeamStatus(teamInstanceId, status) {
+      const res = await api(`/api/fund-managers/teams/${teamInstanceId}/status`, {
+        method: 'POST',
+        body: JSON.stringify({ status }),
+      });
+      showToast(`팀 '${res.team?.name || ''}' 상태를 ${status === 'ACTIVE' ? '운용 재개' : '일시정지'}로 변경했습니다.`);
+      await Promise.all([loadFundManagers(false), loadAudit()]);
+    }
+
+    async function deleteTeam(teamInstanceId, teamName) {
+      if (!confirm(`'${teamName}' 팀과 소속 펀드매니저들을 모두 해산(삭제)하시겠습니까?`)) return;
+      await api(`/api/fund-managers/teams/${teamInstanceId}`, { method: 'DELETE' });
+      showToast(`'${teamName}' 팀을 해산했습니다.`);
+      await Promise.all([loadFundManagers(false), loadAudit()]);
     }
 
     async function addAllMissingPresets() {
@@ -1516,7 +1662,7 @@
       `;
 
       document.getElementById('paperHistoryList').innerHTML = history.length
-        ? history.slice(0, 6).map(h => {
+        ? history.slice(0, 12).map(h => {
             const r = h.report || {};
             const vCls = r.readiness_verdict === 'READY' ? 'green' : r.readiness_verdict === 'CAUTION' ? 'amber' : 'red';
             return `
@@ -1530,6 +1676,56 @@
             `;
           }).join('')
         : '<div style="color:var(--muted);font-size:12px;">완료된 모의투자 리포트가 없습니다.</div>';
+
+      const cmp = data.last_team_comparison;
+      const cmpBox = document.getElementById('paperTeamCompareBox');
+      if (cmpBox) {
+        if (cmp && Array.isArray(cmp.results) && cmp.results.length) {
+          cmpBox.innerHTML = `
+            <div class="card" style="border-left:3px solid var(--accent);">
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+                <strong style="font-size:13.5px;">팀별 모의투자 성적 비교 순위 (${cmp.days}일 · $${Number(cmp.initial_capital_cad).toLocaleString()} CAD · 기준 ${cmp.benchmark_symbol})</strong>
+                <span class="badge blue">${cmp.scope === 'active' ? '현재 운용 중인 팀 비교' : '5개 팀 프리셋 전체 비교'}</span>
+              </div>
+              <div style="overflow-x:auto;">
+                <table style="width:100%;border-collapse:collapse;font-size:12px;">
+                  <thead>
+                    <tr style="text-align:left;border-bottom:1px solid var(--border);color:var(--muted);">
+                      <th style="padding:6px;">순위</th>
+                      <th style="padding:6px;">팀명 (성향)</th>
+                      <th style="padding:6px;">수익률</th>
+                      <th style="padding:6px;">알파</th>
+                      <th style="padding:6px;">최대낙폭</th>
+                      <th style="padding:6px;">샤프</th>
+                      <th style="padding:6px;">승률</th>
+                      <th style="padding:6px;">적합도</th>
+                      <th style="padding:6px;">상세</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${cmp.results.map(r => {
+                      const vCls = r.readiness_verdict === 'READY' ? 'green' : r.readiness_verdict === 'CAUTION' ? 'amber' : 'red';
+                      return `
+                        <tr style="border-bottom:1px solid var(--border);">
+                          <td style="padding:6px;"><strong>#${r.rank}</strong></td>
+                          <td style="padding:6px;"><strong>${r.team_name}</strong> <span class="badge">${r.risk_profile}</span></td>
+                          <td style="padding:6px;color:${r.total_return_pct >= 0 ? '#86efac' : '#fca5a5'};">${r.total_return_pct >= 0 ? '+' : ''}${r.total_return_pct}%</td>
+                          <td style="padding:6px;color:${r.alpha_pct >= 0 ? '#86efac' : '#fca5a5'};">${r.alpha_pct >= 0 ? '+' : ''}${r.alpha_pct}%</td>
+                          <td style="padding:6px;">-${r.max_drawdown_pct}%</td>
+                          <td style="padding:6px;">${r.sharpe_ratio}</td>
+                          <td style="padding:6px;">${r.win_rate_pct}% (${r.total_trades}건)</td>
+                          <td style="padding:6px;"><span class="badge ${vCls}">${r.readiness_verdict} (${r.readiness_score}점)</span></td>
+                          <td style="padding:6px;"><button onclick="selectPaperReport('${r.session_id}')">리포트 보기</button></td>
+                        </tr>`;
+                    }).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>`;
+        } else {
+          cmpBox.innerHTML = '';
+        }
+      }
 
       const targetSess = history.find(h => h.session_id === SELECTED_PAPER_SESSION_ID) || history[0] || null;
       if (targetSess && targetSess.report) {
@@ -1580,11 +1776,20 @@
       }
     }
 
+    function _parsePaperTargetTeam() {
+      const val = document.getElementById('paperTargetTeam')?.value || '';
+      if (val.startsWith('active:')) return { team_id: val.slice(7), team_preset_id: '' };
+      if (val.startsWith('preset:')) return { team_id: '', team_preset_id: val.slice(7) };
+      return { team_id: '', team_preset_id: '' };
+    }
+
     async function startPaperTest() {
+      const tgt = _parsePaperTargetTeam();
       const payload = {
         name: document.getElementById('paperNameInput').value.trim() || '실시간 모의투자',
         initial_capital_cad: Number(document.getElementById('paperCapital').value) || 10000,
         benchmark_symbol: document.getElementById('paperBenchmark').value,
+        ...tgt,
       };
       await api('/api/fund-managers/paper-test/start', { method: 'POST', body: JSON.stringify(payload) });
       showToast('샌드박스 실시간 모의투자를 시작했습니다.');
@@ -1608,6 +1813,7 @@
     }
 
     async function runPaperReplay() {
+      const tgt = _parsePaperTargetTeam();
       const payload = {
         name: `${document.getElementById('paperDays').value}일 고속 모의검증`,
         initial_capital_cad: Number(document.getElementById('paperCapital').value) || 10000,
@@ -1615,11 +1821,33 @@
         benchmark_symbol: document.getElementById('paperBenchmark').value,
         apply_learning: true,
         send_notification: false,
+        ...tgt,
       };
       showToast('과거 시장 데이터로 펀드매니저 팀 고속 시뮬레이션 중...');
       const res = await api('/api/fund-managers/paper-test/replay', { method: 'POST', body: JSON.stringify(payload) });
       SELECTED_PAPER_SESSION_ID = res.session.session_id;
       showToast(`고속 검증 완료! 적합도 ${res.report.readiness_verdict} (${res.report.readiness_score}점) · 학습 반영됨`);
+      await Promise.all([loadPaperLab(), loadAudit()]);
+    }
+
+    async function runAllTeamsPaperReplay(scope = 'auto') {
+      const payload = {
+        initial_capital_cad: Number(document.getElementById('paperCapital').value) || 10000,
+        days: Number(document.getElementById('paperDays').value) || 60,
+        benchmark_symbol: document.getElementById('paperBenchmark').value,
+        scope,
+        apply_learning: true,
+      };
+      showToast(`${scope === 'presets' ? '5개 팀 프리셋' : '운용 중인 모든 팀'} 일괄 모의투자 비교 실행 중...`);
+      const cmp = await api('/api/fund-managers/paper-test/replay-all-teams', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      if (cmp.results && cmp.results.length) {
+        SELECTED_PAPER_SESSION_ID = cmp.results[0].session_id;
+      }
+      const top = cmp.results?.[0];
+      showToast(top ? `팀별 일괄 비교 완료! 1위: ${top.team_name} (${top.readiness_score}점 · ${top.total_return_pct >= 0 ? '+' : ''}${top.total_return_pct}%)` : '비교 대상 팀이 없습니다.');
       await Promise.all([loadPaperLab(), loadAudit()]);
     }
 
@@ -1648,6 +1876,7 @@
       document.getElementById('editAgentId').value = a.agent_id;
       document.getElementById('agentFormTitle').textContent = `에이전트 편집: ${a.name}`;
       document.getElementById('agtName').value = a.name;
+      if (document.getElementById('agtTeamId')) document.getElementById('agtTeamId').value = a.team_id || '';
       document.getElementById('agtPersonality').value = a.personality;
       populateProviderSelect('agtProvider', a.ai_provider);
       populateModelOptions('agtProvider', 'agtModel', a.ai_model);
@@ -1664,10 +1893,11 @@
     }
 
     function resetAgentForm() {
-      clearFormDrafts(['editAgentId','agtName','agtPersonality','agtProvider','agtModel','agtBudget','agtCurrency','agtMaxDd','agtMaxTradePct','agtMaxDailyTrades','agtMinScore','agtAllowedCurrencies','agtExecPolicy','agtInstructions']);
+      clearFormDrafts(['editAgentId','agtName','agtTeamId','agtPersonality','agtProvider','agtModel','agtBudget','agtCurrency','agtMaxDd','agtMaxTradePct','agtMaxDailyTrades','agtMinScore','agtAllowedCurrencies','agtExecPolicy','agtInstructions']);
       document.getElementById('editAgentId').value = '';
       document.getElementById('agentFormTitle').textContent = '새 부하 에이전트 추가 / 세팅';
       document.getElementById('agtName').value = '';
+      if (document.getElementById('agtTeamId')) document.getElementById('agtTeamId').value = '';
       document.getElementById('agtBudget').value = '2000';
       document.getElementById('agtInstructions').value = '';
       populateProviderSelect('agtProvider', 'deterministic');
@@ -1679,7 +1909,8 @@
       const name = document.getElementById('agtName').value.trim();
       if (!name) return showToast('에이전트 이름을 입력하세요.');
       const payload = {
-        name, personality: document.getElementById('agtPersonality').value,
+        name, team_id: document.getElementById('agtTeamId')?.value || '',
+        personality: document.getElementById('agtPersonality').value,
         ai_provider: document.getElementById('agtProvider').value, ai_model: document.getElementById('agtModel').value,
         allocated_budget: Number(document.getElementById('agtBudget').value), budget_currency: document.getElementById('agtCurrency').value,
         max_drawdown_pct: Number(document.getElementById('agtMaxDd').value), max_single_trade_pct: Number(document.getElementById('agtMaxTradePct').value),

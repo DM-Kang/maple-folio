@@ -24,6 +24,7 @@ from shared.schemas import (
     Currency,
     DeskVerdict,
     FundManagerAgent,
+    FundManagerTeam,
     InstitutionalDeskConfig,
     MarketCyclePhase,
     MarketOverview,
@@ -636,7 +637,11 @@ class FundManagerEngine:
         self.mark_to_market(agent, usd_cad_rate)
 
         if chief.auto_suspend_enabled and agent.status == AgentStatus.ACTIVE:
-            dd_limit = min(agent.max_drawdown_pct, chief.global_max_drawdown_pct)
+            team = self.repo.get_team(agent.team_id) if agent.team_id else None
+            dd_limit = min(
+                agent.max_drawdown_pct,
+                team.max_drawdown_pct if team is not None else chief.global_max_drawdown_pct,
+            )
             suspend_type = ""
             reason = ""
 
@@ -1668,7 +1673,7 @@ class FundManagerEngine:
         fx_note = "CAD 0% FX" if proposal["currency"] == Currency.CAD else "USD FX 확인"
         return f"[트레이더 집행계획] {style} · 슬리피지 한도 {desk.max_slippage_bps:.0f}bps · {fx_note}"
 
-    def run_cycle(self, agent_id: str | None = None) -> dict[str, Any]:
+    def run_cycle(self, agent_id: str | None = None, team_id: str | None = None) -> dict[str, Any]:
         """Run the 6-role institutional workflow (Analyst -> PM -> CIO -> Risk -> Compliance -> Trader)."""
         ps = self.repo.get_portfolio_settings()
         if ps.emergency_stop:
@@ -1687,17 +1692,50 @@ class FundManagerEngine:
         desk = self.repo.get_desk_config()
         overview, recs = self.orchestrator.ensure_seeded_intelligence()
         usd_cad = overview.usd_cad_rate
+        teams_by_id = {t.team_instance_id: t for t in self.repo.list_teams()}
+        if team_id and team_id not in teams_by_id:
+            raise KeyError(f"Unknown team: {team_id}")
 
-        targets = (
-            [a for a in [self.repo.get_agent(agent_id)] if a is not None]
-            if agent_id
-            else self.repo.list_agents()
-        )
+        if agent_id:
+            targets = [a for a in [self.repo.get_agent(agent_id)] if a is not None]
+        elif team_id:
+            targets = [a for a in self.repo.list_agents() if a.team_id == team_id]
+        else:
+            targets = self.repo.list_agents()
 
         consultations: list[AgentConsultationRecord] = []
         for agent in targets:
             if agent.status != AgentStatus.ACTIVE:
                 continue
+            team_cfg = teams_by_id.get(agent.team_id) if agent.team_id else None
+            if team_cfg is not None and team_cfg.status != AgentStatus.ACTIVE:
+                continue
+
+            eff_chief = (
+                chief.model_copy(
+                    update={
+                        "strictness": team_cfg.strictness,
+                        "global_max_drawdown_pct": team_cfg.max_drawdown_pct,
+                        "ai_min_conviction": team_cfg.ai_min_conviction,
+                    }
+                )
+                if team_cfg is not None
+                else chief
+            )
+            eff_desk = (
+                desk.model_copy(
+                    update={
+                        "trailing_stop_pct": team_cfg.trailing_stop_pct,
+                        "max_firm_trades_per_day": max(
+                            desk.max_firm_trades_per_day,
+                            team_cfg.max_trades_per_day,
+                        ),
+                    }
+                )
+                if team_cfg is not None
+                else desk
+            )
+
             proposal = self.decide_for_agent(agent, overview, recs, usd_cad)
             if proposal is None:
                 continue
@@ -1706,16 +1744,16 @@ class FundManagerEngine:
             firm_metrics = self.compute_firm_metrics(usd_cad)
 
             # 1. Research Analyst Pitch & Bull/Bear Debate
-            analyst_pitch = self.research_analyst_pitch(desk, proposal, overview, rec)
-            bull_case, bear_case = self.bull_bear_debate(desk, proposal, overview, rec)
+            analyst_pitch = self.research_analyst_pitch(eff_desk, proposal, overview, rec)
+            bull_case, bear_case = self.bull_bear_debate(eff_desk, proposal, overview, rec)
             # 2 & 3. PM requests Chief CIO approval
-            decision, opinion = self.chief_consult(agent, chief, proposal, overview)
+            decision, opinion = self.chief_consult(agent, eff_chief, proposal, overview)
             # 4 & 5. Independent Risk Manager & Compliance Officer reviews
             risk_verdict, risk_opinion = self.risk_manager_review(
-                desk, agent, proposal, firm_metrics, usd_cad, rec, overview
+                eff_desk, agent, proposal, firm_metrics, usd_cad, rec, overview
             )
             comp_verdict, comp_opinion = self.compliance_officer_review(
-                desk, agent, proposal, firm_metrics, rec
+                eff_desk, agent, proposal, firm_metrics, rec
             )
 
             executed = False
@@ -1731,7 +1769,7 @@ class FundManagerEngine:
 
             if decision == ChiefDecision.APPROVED and not vetoed_by:
                 agent.consecutive_rejections = 0
-                trader_plan = self.execution_trader_plan(desk, agent, proposal, usd_cad)
+                trader_plan = self.execution_trader_plan(eff_desk, agent, proposal, usd_cad)
                 executed, exec_note, linked_prop_id = self._execute_approved_trade(
                     agent, proposal, usd_cad
                 )
@@ -1745,6 +1783,8 @@ class FundManagerEngine:
             record = AgentConsultationRecord(
                 agent_id=agent.agent_id,
                 agent_name=agent.name,
+                team_id=agent.team_id,
+                team_name=agent.team_name,
                 symbol=proposal["symbol"],
                 side=proposal["side"],
                 quantity=proposal["quantity"],
@@ -1770,7 +1810,7 @@ class FundManagerEngine:
             consultations.append(record)
 
             # Re-run Chief supervision right after each agent action
-            sup_events.extend(self.supervise_agent(agent, chief, usd_cad))
+            sup_events.extend(self.supervise_agent(agent, eff_chief, usd_cad))
 
         return {
             "consultations_count": len(consultations),
@@ -1959,6 +1999,7 @@ class FundManagerEngine:
         """Return curated multi-manager team presets enriched with member metadata."""
         preset_map = {str(p["preset_id"]): p for p in self._all_presets()}
         existing_names = {a.name for a in self.repo.list_agents()}
+        active_teams = self.repo.list_teams()
         teams: list[dict[str, Any]] = []
         for team in TEAM_PRESET_CATALOG:
             members_info: list[dict[str, Any]] = []
@@ -1977,6 +2018,7 @@ class FundManagerEngine:
                         "weight_pct": round(float(m["weight"]) * 100.0, 1),
                     }
                 )
+            active_count = sum(1 for t in active_teams if t.preset_id == team["team_id"])
             teams.append(
                 {
                     "team_id": team["team_id"],
@@ -1987,17 +2029,118 @@ class FundManagerEngine:
                     "members": members_info,
                     "chief_overrides": dict(team["chief_overrides"]),
                     "desk_overrides": dict(team["desk_overrides"]),
-                    "is_active_team": bool(member_names) and member_names == existing_names,
+                    "active_instance_count": active_count,
+                    "is_active_team": active_count > 0 or (bool(member_names) and member_names == existing_names),
                 }
             )
         return teams
 
-    def apply_team_preset(self, team_id: str, total_budget_cad: float = 10000.0) -> dict[str, Any]:
-        """Replace active subordinate roster & risk controls with a curated team preset."""
+    def list_active_teams(self, usd_cad_rate: float | None = None) -> list[dict[str, Any]]:
+        """Return all active concurrent teams with aggregated live equity and risk metrics."""
+        usd_cad = usd_cad_rate or self.orchestrator.market_provider.get_usd_cad_rate()
+        agents = self.repo.list_agents()
+        agents_by_team: dict[str, list[FundManagerAgent]] = {}
+        for a in agents:
+            if a.team_id:
+                agents_by_team.setdefault(a.team_id, []).append(a)
+
+        summaries: list[dict[str, Any]] = []
+        for team in self.repo.list_teams():
+            members = agents_by_team.get(team.team_instance_id, [])
+            alloc_cad = sum(
+                self._quote_price_in_currency(a.allocated_budget, a.budget_currency, Currency.CAD, usd_cad)
+                for a in members
+            )
+            equity_cad = sum(
+                self._quote_price_in_currency(a.total_value, a.budget_currency, Currency.CAD, usd_cad)
+                for a in members
+            )
+            return_pct = (
+                round(((equity_cad - alloc_cad) / alloc_cad) * 100.0, 2)
+                if alloc_cad > 0
+                else 0.0
+            )
+            max_dd = round(max((a.drawdown_pct for a in members), default=0.0), 2)
+            trades_today = sum(a.trades_today for a in members)
+            active_count = sum(1 for a in members if a.status == AgentStatus.ACTIVE)
+            summaries.append(
+                {
+                    **team.model_dump(mode="json"),
+                    "live_allocated_cad": round(alloc_cad, 2),
+                    "live_equity_cad": round(equity_cad, 2),
+                    "return_pct": return_pct,
+                    "current_max_drawdown_pct": max_dd,
+                    "trades_today": trades_today,
+                    "agent_count": len(members),
+                    "active_agent_count": active_count,
+                    "agent_ids": [a.agent_id for a in members],
+                }
+            )
+        return summaries
+
+    def set_team_status(self, team_instance_id: str, status: AgentStatus) -> dict[str, Any]:
+        """Pause or resume an entire concurrent team and all its member agents."""
+        team = self.repo.get_team(team_instance_id)
+        if team is None:
+            raise KeyError(f"Unknown team: {team_instance_id}")
+        team.status = status
+        self.repo.upsert_team(team)
+
+        updated_agents = 0
+        for agent in self.repo.list_agents():
+            if agent.team_id != team_instance_id:
+                continue
+            agent.status = status
+            if status == AgentStatus.ACTIVE:
+                agent.suspended_reason = ""
+                agent.consecutive_rejections = 0
+                agent.trades_today = 0
+                agent.peak_value = max(agent.total_value, agent.allocated_budget)
+            else:
+                agent.suspended_reason = f"팀 '{team.name}' 일시 중지"
+            self.repo.save_agent(agent)
+            updated_agents += 1
+
+        self.repo.append_audit_log(
+            AuditLogEntry(
+                event_type=f"TEAM_STATUS_{status.value}",
+                summary=f"팀 '{team.name}' 상태 변경 -> {status.value} (소속 매니저 {updated_agents}명)",
+            )
+        )
+        return {"team": team.model_dump(mode="json"), "updated_agents": updated_agents}
+
+    def delete_team(self, team_instance_id: str) -> bool:
+        """Delete a concurrent team and all member agents assigned to it."""
+        team = self.repo.get_team(team_instance_id)
+        if team is None:
+            return False
+        removed_agents = 0
+        for agent in self.repo.list_agents():
+            if agent.team_id == team_instance_id:
+                self.repo.delete_agent(agent.agent_id)
+                removed_agents += 1
+        self.repo.delete_team(team_instance_id)
+        self.repo.append_audit_log(
+            AuditLogEntry(
+                event_type="TEAM_DELETED",
+                summary=f"팀 '{team.name}' 해산 (소속 매니저 {removed_agents}명 삭제)",
+            )
+        )
+        return True
+
+    def apply_team_preset(
+        self,
+        team_id: str,
+        total_budget_cad: float = 10000.0,
+        mode: str = "replace",
+        custom_name: str = "",
+    ) -> dict[str, Any]:
+        """Apply a curated team preset either replacing the desk or adding a concurrent team."""
         team = next((t for t in TEAM_PRESET_CATALOG if t["team_id"] == team_id), None)
         if team is None:
             raise KeyError(f"Unknown team preset: {team_id}")
 
+        op_mode = "add" if str(mode).strip().lower() == "add" else "replace"
         budget_cad = max(500.0, float(total_budget_cad or 10000.0))
         preset_map = {str(p["preset_id"]): p for p in self._all_presets()}
         existing_agents = self.repo.list_agents()
@@ -2007,8 +2150,36 @@ class FundManagerEngine:
                 preserved_sub_ai = (existing.ai_provider, existing.ai_model)
                 break
 
-        for existing in existing_agents:
-            self.repo.delete_agent(existing.agent_id)
+        if op_mode == "replace":
+            for existing in existing_agents:
+                self.repo.delete_agent(existing.agent_id)
+            self.repo.save_teams([])
+
+        existing_team_names = {t.name for t in self.repo.list_teams()}
+        base_name = custom_name.strip() or str(team["name"])
+        team_display_name = base_name
+        if op_mode == "add" and team_display_name in existing_team_names:
+            idx = 2
+            while f"{base_name} #{idx}" in existing_team_names:
+                idx += 1
+            team_display_name = f"{base_name} #{idx}"
+
+        co = team["chief_overrides"]
+        do = team["desk_overrides"]
+        team_obj = FundManagerTeam(
+            preset_id=team["team_id"],
+            name=team_display_name,
+            risk_profile=team["risk_profile"],
+            description=team["description"],
+            status=AgentStatus.ACTIVE,
+            allocated_budget_cad=budget_cad,
+            strictness=co["strictness"],
+            max_drawdown_pct=float(co["global_max_drawdown_pct"]),
+            ai_min_conviction=float(co["ai_min_conviction"]),
+            trailing_stop_pct=float(do["trailing_stop_pct"]),
+            max_trades_per_day=int(do["max_firm_trades_per_day"]),
+        )
+        self.repo.upsert_team(team_obj)
 
         usd_cad = self.orchestrator.market_provider.get_usd_cad_rate()
         created_agents: list[FundManagerAgent] = []
@@ -2017,6 +2188,10 @@ class FundManagerEngine:
             if preset is None:
                 continue
             agent = self._build_agent_from_preset(preset)
+            agent.team_id = team_obj.team_instance_id
+            agent.team_name = team_obj.name
+            if op_mode == "add":
+                agent.name = f"{preset['name']} [{team_obj.name}]"
             slice_cad = round(budget_cad * float(member["weight"]), 2)
             scaled_budget = (
                 round(slice_cad / max(usd_cad, 0.01), 2)
@@ -2033,42 +2208,51 @@ class FundManagerEngine:
             created_agents.append(self.repo.save_agent(agent))
 
         chief = self.repo.get_chief_config()
-        chief = chief.model_copy(update=dict(team["chief_overrides"]))
-        self.repo.save_chief_config(chief)
-
         desk = self.repo.get_desk_config()
-        desk = desk.model_copy(update=dict(team["desk_overrides"]))
-        self.repo.save_desk_config(desk)
+        if op_mode == "replace":
+            chief = chief.model_copy(update=dict(team["chief_overrides"]))
+            self.repo.save_chief_config(chief)
+            desk = desk.model_copy(update=dict(team["desk_overrides"]))
+            self.repo.save_desk_config(desk)
 
+        strict_str = (
+            team_obj.strictness.value
+            if isinstance(team_obj.strictness, ChiefStrictness)
+            else str(team_obj.strictness)
+        )
         reason = (
-            f"팀 프리셋 '{team['name']}' 적용 (총 예산 ${budget_cad:,.0f} CAD · "
-            f"부하 {len(created_agents)}명 · 대장 {chief.strictness.value} / 전역MDD {chief.global_max_drawdown_pct}%)"
+            f"팀 '{team_obj.name}' {'동시 운용 추가' if op_mode == 'add' else '단독 전환'} "
+            f"(총 예산 ${budget_cad:,.0f} CAD · 부하 {len(created_agents)}명 · {strict_str} / MDD {team_obj.max_drawdown_pct}%)"
         )
         self.repo.save_supervision_event(
             ChiefSupervisionEvent(
-                agent_id=team_id,
-                agent_name=team["name"],
-                event_type="TEAM_PRESET_APPLIED",
+                agent_id=team_obj.team_instance_id,
+                agent_name=team_obj.name,
+                event_type="TEAM_PRESET_ADDED" if op_mode == "add" else "TEAM_PRESET_APPLIED",
                 reason=reason,
                 metrics={"total_budget_cad": budget_cad, "agent_count": len(created_agents)},
             )
         )
         self.repo.append_audit_log(
             AuditLogEntry(
-                event_type="TEAM_PRESET_APPLIED",
+                event_type="TEAM_PRESET_ADDED" if op_mode == "add" else "TEAM_PRESET_APPLIED",
                 summary=reason,
             )
         )
         return {
             "team": {
+                "team_instance_id": team_obj.team_instance_id,
                 "team_id": team["team_id"],
-                "name": team["name"],
-                "risk_profile": team["risk_profile"],
+                "preset_id": team["team_id"],
+                "name": team_obj.name,
+                "risk_profile": team_obj.risk_profile,
+                "mode": op_mode,
             },
             "total_budget_cad": budget_cad,
             "agents": [a.model_dump(mode="json") for a in created_agents],
             "chief": chief.model_dump(mode="json"),
             "desk": desk.model_dump(mode="json"),
+            "active_teams": self.list_active_teams(usd_cad),
         }
 
     def get_state(self) -> dict[str, Any]:
@@ -2080,6 +2264,7 @@ class FundManagerEngine:
             "desk": self.repo.get_desk_config().model_dump(mode="json"),
             "firm_metrics": self.compute_firm_metrics(usd_cad),
             "overlap_xray": self.compute_overlap_xray(usd_cad),
+            "active_teams": self.list_active_teams(usd_cad),
             "agents": [a.model_dump(mode="json") for a in self.repo.list_agents()],
             "consultations": [c.model_dump(mode="json") for c in self.repo.list_consultations(25)],
             "supervision_events": [

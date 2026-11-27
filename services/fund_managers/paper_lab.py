@@ -8,7 +8,7 @@ import math
 from typing import Any
 
 from services.api.orchestrator import InvestmentOrchestrator
-from services.fund_managers.engine import FundManagerEngine
+from services.fund_managers.engine import FundManagerEngine, TEAM_PRESET_CATALOG
 from services.market_data.cycle import evaluate_market_cycle
 from shared.schemas import (
     AgentExecutionPolicy,
@@ -45,6 +45,7 @@ from shared.storage import InvestmentRepository
 _ACTIVE_KEY = "fm_paper_active_session"
 _HISTORY_KEY = "fm_paper_history"
 _LEARNING_KEY = "fm_learning_memory"
+_TEAM_COMPARE_KEY = "fm_paper_team_comparison"
 
 
 class PaperTradingLab:
@@ -114,7 +115,7 @@ class PaperTradingLab:
         hist = self.list_history()
         hist = [s for s in hist if s.session_id != session.session_id]
         hist.insert(0, session)
-        hist = hist[:20]
+        hist = hist[:25]
         self.repo.set_runtime_setting(
             _HISTORY_KEY,
             json.dumps([s.model_dump(mode="json") for s in hist]),
@@ -126,6 +127,15 @@ class PaperTradingLab:
             return active
         return next((s for s in self.list_history() if s.session_id == session_id), None)
 
+    def get_last_team_comparison(self) -> dict[str, Any] | None:
+        raw = self.repo.get_runtime_setting(_TEAM_COMPARE_KEY)
+        if not raw:
+            return None
+        try:
+            return json.loads(raw)
+        except Exception:
+            return None
+
     def get_overview_state(self) -> dict[str, Any]:
         active = self.get_active_session()
         history = self.list_history()
@@ -134,23 +144,84 @@ class PaperTradingLab:
             "active_session": active.model_dump(mode="json") if active else None,
             "history": [s.model_dump(mode="json") for s in history],
             "learning_memory": learning.model_dump(mode="json"),
+            "last_team_comparison": self.get_last_team_comparison(),
         }
 
     # === Team Cloning & Virtual Execution Helpers ===
 
-    def _clone_team_for_paper(self, initial_capital_cad: float) -> list[FundManagerAgent]:
-        real_agents = self.fm_engine.ensure_default_team()
-        active = [a for a in real_agents if a.status == AgentStatus.ACTIVE] or real_agents
+    def _resolve_team_for_paper(
+        self,
+        initial_capital_cad: float,
+        team_id: str = "",
+        team_preset_id: str = "",
+    ) -> tuple[list[FundManagerAgent], str, str, dict[str, Any]]:
         usd_cad = self.orchestrator.market_provider.get_usd_cad_rate()
-        weights = [
-            max(
-                100.0,
-                self.fm_engine._quote_price_in_currency(
-                    ag.allocated_budget, ag.budget_currency, Currency.CAD, usd_cad
-                ),
-            )
-            for ag in active
-        ]
+        resolved_team_id = ""
+        resolved_team_name = "전체 활성 매니저"
+        overrides: dict[str, Any] = {}
+
+        if team_id.strip():
+            tid = team_id.strip()
+            team = self.repo.get_team(tid)
+            if team is None:
+                raise KeyError(f"Unknown team: {tid}")
+            members = [a for a in self.repo.list_agents() if a.team_id == tid]
+            active = [a for a in members if a.status == AgentStatus.ACTIVE] or members
+            if not active:
+                raise KeyError(f"Team has no agents: {tid}")
+            weights = [
+                max(
+                    100.0,
+                    self.fm_engine._quote_price_in_currency(
+                        ag.allocated_budget, ag.budget_currency, Currency.CAD, usd_cad
+                    ),
+                )
+                for ag in active
+            ]
+            resolved_team_id = team.team_instance_id
+            resolved_team_name = team.name
+            overrides = {
+                "risk_profile": team.risk_profile,
+                "trailing_stop_pct": team.trailing_stop_pct,
+                "max_firm_trades_per_day": team.max_trades_per_day,
+                "strictness": team.strictness,
+                "global_max_drawdown_pct": team.max_drawdown_pct,
+                "ai_min_conviction": team.ai_min_conviction,
+            }
+        elif team_preset_id.strip():
+            pid = team_preset_id.strip()
+            preset_team = next((t for t in TEAM_PRESET_CATALOG if t["team_id"] == pid), None)
+            if preset_team is None:
+                raise KeyError(f"Unknown team preset: {pid}")
+            preset_map = {str(p["preset_id"]): p for p in self.fm_engine._all_presets()}
+            active = []
+            weights = []
+            for m in preset_team["members"]:
+                p = preset_map.get(m["preset_id"])
+                if p is None:
+                    continue
+                active.append(self.fm_engine._build_agent_from_preset(p))
+                weights.append(max(0.01, float(m["weight"])))
+            resolved_team_id = f"preset:{pid}"
+            resolved_team_name = str(preset_team["name"])
+            overrides = {
+                "risk_profile": preset_team["risk_profile"],
+                **preset_team["desk_overrides"],
+                **preset_team["chief_overrides"],
+            }
+        else:
+            real_agents = self.fm_engine.ensure_default_team()
+            active = [a for a in real_agents if a.status == AgentStatus.ACTIVE] or real_agents
+            weights = [
+                max(
+                    100.0,
+                    self.fm_engine._quote_price_in_currency(
+                        ag.allocated_budget, ag.budget_currency, Currency.CAD, usd_cad
+                    ),
+                )
+                for ag in active
+            ]
+
         total_w = sum(weights) or 1.0
         clones: list[FundManagerAgent] = []
         allocated_sum = 0.0
@@ -164,6 +235,8 @@ class PaperTradingLab:
                 FundManagerAgent(
                     agent_id=ag.agent_id,
                     name=ag.name,
+                    team_id=resolved_team_id,
+                    team_name=resolved_team_name,
                     personality=ag.personality,
                     status=AgentStatus.ACTIVE,
                     ai_provider=ag.ai_provider,
@@ -183,7 +256,10 @@ class PaperTradingLab:
                     custom_instructions=ag.custom_instructions,
                 )
             )
-        return clones
+        return clones, resolved_team_id, resolved_team_name, overrides
+
+    def _clone_team_for_paper(self, initial_capital_cad: float) -> list[FundManagerAgent]:
+        return self._resolve_team_for_paper(initial_capital_cad)[0]
 
     def _compute_paper_firm_metrics(self, agents: list[FundManagerAgent], usd_cad_rate: float) -> dict[str, Any]:
         total_alloc = sum(ag.allocated_budget for ag in agents)
@@ -348,15 +424,23 @@ class PaperTradingLab:
         name: str = "실시간 모의투자 테스트",
         initial_capital_cad: float = 10000.0,
         benchmark_symbol: str = "XEQT.TO",
+        team_id: str = "",
+        team_preset_id: str = "",
     ) -> PaperTestSession:
         overview, _ = self.orchestrator.ensure_seeded_intelligence()
         bench_sym = benchmark_symbol.strip().upper() or "XEQT.TO"
         bench_q = self.orchestrator.market_provider.get_quote(bench_sym)
         bench_price = bench_q.price if bench_q else 34.25
-        clones = self._clone_team_for_paper(initial_capital_cad)
+        clones, r_team_id, r_team_name, _ = self._resolve_team_for_paper(
+            initial_capital_cad, team_id=team_id, team_preset_id=team_preset_id
+        )
+        base_name = name.strip() or "실시간 모의투자 테스트"
+        full_name = f"[{r_team_name}] {base_name}" if r_team_id and r_team_name not in base_name else base_name
 
         session = PaperTestSession(
-            name=name.strip() or "실시간 모의투자 테스트",
+            name=full_name,
+            team_id=r_team_id,
+            team_name=r_team_name,
             mode=PaperTestModeType.FORWARD_LIVE,
             status=PaperTestStatus.RUNNING,
             benchmark_symbol=bench_sym,
@@ -518,6 +602,8 @@ class PaperTradingLab:
         days: int = 60,
         benchmark_symbol: str = "XEQT.TO",
         apply_learning: bool = True,
+        team_id: str = "",
+        team_preset_id: str = "",
     ) -> dict[str, Any]:
         quotes = self.orchestrator.market_provider.list_universe()
         tradable = [q for q in quotes if q.tfsa_eligible and q.wealthsimple_tradable]
@@ -551,15 +637,34 @@ class PaperTradingLab:
                 if len(pts) >= n_days
             }
 
-        clones = self._clone_team_for_paper(initial_capital_cad)
+        clones, r_team_id, r_team_name, overrides = self._resolve_team_for_paper(
+            initial_capital_cad, team_id=team_id, team_preset_id=team_preset_id
+        )
         usd_cad = self.orchestrator.market_provider.get_usd_cad_rate()
         desk = self.repo.get_desk_config()
+        desk_override_keys = {
+            "trailing_stop_pct",
+            "max_firm_trades_per_day",
+            "crash_buy_freeze_threshold",
+            "crash_liquidation_threshold",
+            "firm_max_single_symbol_pct",
+            "firm_max_factor_pct",
+            "firm_max_volatility_pct",
+            "min_holding_days",
+        }
+        desk_updates = {k: v for k, v in overrides.items() if k in desk_override_keys}
+        if desk_updates:
+            desk = desk.model_copy(update=desk_updates)
         ps = self.repo.get_portfolio_settings()
         start_dt = utc_now() - timedelta(days=n_days)
         bench_start = aligned[bench_sym][0] if aligned.get(bench_sym) else 34.0
+        base_name = name.strip() or f"{n_days}일 고속 검증"
+        full_name = f"[{r_team_name}] {base_name}" if r_team_id and r_team_name not in base_name else base_name
 
         session = PaperTestSession(
-            name=name.strip() or f"{n_days}일 고속 검증",
+            name=full_name,
+            team_id=r_team_id,
+            team_name=r_team_name,
             mode=PaperTestModeType.HISTORICAL_REPLAY,
             status=PaperTestStatus.RUNNING,
             benchmark_symbol=bench_sym,
@@ -784,6 +889,109 @@ class PaperTradingLab:
             "report": session.report.model_dump(mode="json"),
             "learning_memory": learned_mem.model_dump(mode="json"),
         }
+
+    def run_all_teams_replay(
+        self,
+        initial_capital_cad: float = 10000.0,
+        days: int = 60,
+        benchmark_symbol: str = "XEQT.TO",
+        scope: str = "auto",
+        apply_learning: bool = True,
+    ) -> dict[str, Any]:
+        """Run historical replay across every active team or all curated team presets and rank results."""
+        active_teams = self.repo.list_teams()
+        use_active = (scope == "active" or (scope == "auto" and len(active_teams) > 0)) and len(active_teams) > 0
+
+        targets: list[dict[str, str]] = []
+        if use_active:
+            for tm in active_teams:
+                targets.append(
+                    {
+                        "team_id": tm.team_instance_id,
+                        "team_preset_id": "",
+                        "risk_profile": tm.risk_profile,
+                        "team_name": tm.name,
+                    }
+                )
+        else:
+            for preset in TEAM_PRESET_CATALOG:
+                targets.append(
+                    {
+                        "team_id": "",
+                        "team_preset_id": str(preset["team_id"]),
+                        "risk_profile": str(preset["risk_profile"]),
+                        "team_name": str(preset["name"]),
+                    }
+                )
+
+        rows: list[dict[str, Any]] = []
+        sessions_by_id: dict[str, PaperTestSession] = {}
+        for tgt in targets:
+            try:
+                res = self.run_historical_replay(
+                    name=f"{days}일 팀 비교검증",
+                    initial_capital_cad=initial_capital_cad,
+                    days=days,
+                    benchmark_symbol=benchmark_symbol,
+                    apply_learning=False,
+                    team_id=tgt["team_id"],
+                    team_preset_id=tgt["team_preset_id"],
+                )
+            except KeyError:
+                continue
+            sess_dict = res["session"]
+            rep = res["report"]
+            sess_obj = self.get_session_by_id(sess_dict["session_id"])
+            if sess_obj is not None:
+                sessions_by_id[sess_dict["session_id"]] = sess_obj
+            rows.append(
+                {
+                    "session_id": sess_dict["session_id"],
+                    "team_id": sess_dict.get("team_id") or tgt["team_id"] or f"preset:{tgt['team_preset_id']}",
+                    "team_name": sess_dict.get("team_name") or tgt["team_name"],
+                    "risk_profile": tgt["risk_profile"],
+                    "total_return_pct": rep["total_return_pct"],
+                    "benchmark_return_pct": rep["benchmark_return_pct"],
+                    "alpha_pct": rep["alpha_pct"],
+                    "max_drawdown_pct": rep["max_drawdown_pct"],
+                    "sharpe_ratio": rep["sharpe_ratio"],
+                    "win_rate_pct": rep["win_rate_pct"],
+                    "total_trades": rep["total_trades"],
+                    "readiness_verdict": rep["readiness_verdict"],
+                    "readiness_score": rep["readiness_score"],
+                }
+            )
+
+        rows.sort(key=lambda r: (r["readiness_score"], r["total_return_pct"]), reverse=True)
+        for idx, row in enumerate(rows, start=1):
+            row["rank"] = idx
+
+        learned_mem = self.get_learning_memory()
+        if apply_learning and rows:
+            best_sess = sessions_by_id.get(rows[0]["session_id"])
+            if best_sess is not None:
+                learned_mem, _ = self.learn_from_session(best_sess)
+
+        comparison = {
+            "scope": "active" if use_active else "presets",
+            "days": days,
+            "initial_capital_cad": round(initial_capital_cad, 2),
+            "benchmark_symbol": benchmark_symbol.strip().upper() or "XEQT.TO",
+            "generated_at": utc_now().isoformat(),
+            "results": rows,
+            "learning_memory": learned_mem.model_dump(mode="json"),
+        }
+        self.repo.set_runtime_setting(_TEAM_COMPARE_KEY, json.dumps(comparison, ensure_ascii=False))
+        self.repo.append_audit_log(
+            AuditLogEntry(
+                event_type="PAPER_ALL_TEAMS_REPLAY",
+                summary=(
+                    f"전체 {len(rows)}개 팀 {days}일 일괄 모의투자 비교 완료 — "
+                    + (f"1위: {rows[0]['team_name']} ({rows[0]['total_return_pct']:+.2f}%)" if rows else "결과 없음")
+                ),
+            )
+        )
+        return comparison
 
     # === Adaptive Learning & Report Generation ===
 

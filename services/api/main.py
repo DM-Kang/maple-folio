@@ -109,6 +109,8 @@ class CreateOrUpdateAgentRequest(BaseModel):
     """Configuration payload for creating or updating a subordinate fund manager agent."""
 
     name: str
+    team_id: str = ""
+    team_name: str = ""
     personality: AgentPersonality = AgentPersonality.BALANCED
     ai_provider: str = "deterministic"
     ai_model: str = ""
@@ -136,9 +138,10 @@ class AgentStatusUpdateRequest(BaseModel):
 
 
 class RunCycleRequest(BaseModel):
-    """Optional target agent_id for running a fund manager cycle."""
+    """Optional target agent_id or team_id for running a fund manager cycle."""
 
     agent_id: str | None = None
+    team_id: str | None = None
 
 
 class BacktestRequest(BaseModel):
@@ -204,6 +207,8 @@ class PaperStartRequest(BaseModel):
     name: str = "실시간 모의투자 테스트"
     initial_capital_cad: float = Field(default=10000.0, gt=100.0, le=5000000.0)
     benchmark_symbol: str = "XEQT.TO"
+    team_id: str = ""
+    team_preset_id: str = ""
 
 
 class PaperFinishRequest(BaseModel):
@@ -222,6 +227,18 @@ class PaperReplayRequest(BaseModel):
     benchmark_symbol: str = "XEQT.TO"
     apply_learning: bool = True
     send_notification: bool = False
+    team_id: str = ""
+    team_preset_id: str = ""
+
+
+class PaperAllTeamsReplayRequest(BaseModel):
+    """Payload to run fast historical replay across all active or preset teams for ranking."""
+
+    initial_capital_cad: float = Field(default=10000.0, gt=100.0, le=5000000.0)
+    days: int = Field(default=60, ge=5, le=365)
+    benchmark_symbol: str = "XEQT.TO"
+    scope: str = "auto"
+    apply_learning: bool = True
 
 
 class LearningToggleRequest(BaseModel):
@@ -246,6 +263,8 @@ class ApplyTeamPresetRequest(BaseModel):
     """Apply a curated Fund Manager team preset scaled to a total CAD budget."""
 
     total_budget_cad: float = Field(default=10000.0, ge=500.0, le=10000000.0)
+    mode: str = "replace"
+    team_name: str = ""
 
 
 def create_app(
@@ -704,6 +723,39 @@ def create_app(
         """Return Chief CIO config, subordinate agents, consultations, and supervision events."""
         return fm_engine.get_state()
 
+    @app.get("/api/fund-managers/teams")
+    def list_active_fund_manager_teams() -> dict[str, Any]:
+        """List active concurrent teams with live aggregated equity & drawdown metrics."""
+        return {"teams": fm_engine.list_active_teams()}
+
+    @app.post("/api/fund-managers/teams/{team_instance_id}/run-cycle")
+    def run_team_cycle(team_instance_id: str) -> dict[str, Any]:
+        """Run 6-stage consultation and execution cycle scoped to a single team."""
+        try:
+            res = fm_engine.run_cycle(team_id=team_instance_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        _broadcast_event({"type": "fund_managers_updated", "updated_at": utc_now().isoformat()})
+        return res
+
+    @app.post("/api/fund-managers/teams/{team_instance_id}/status")
+    def update_team_status(team_instance_id: str, req: AgentStatusUpdateRequest) -> dict[str, Any]:
+        """Pause or resume an entire concurrent team and all its member agents."""
+        try:
+            res = fm_engine.set_team_status(team_instance_id, req.status)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        _broadcast_event({"type": "fund_managers_updated", "updated_at": utc_now().isoformat()})
+        return res
+
+    @app.delete("/api/fund-managers/teams/{team_instance_id}")
+    def delete_fund_manager_team(team_instance_id: str) -> dict[str, Any]:
+        """Disband a concurrent team and remove all agents belonging to it."""
+        if not fm_engine.delete_team(team_instance_id):
+            raise HTTPException(status_code=404, detail=f"Team not found: {team_instance_id}")
+        _broadcast_event({"type": "fund_managers_updated", "updated_at": utc_now().isoformat()})
+        return {"deleted": True, "team_instance_id": team_instance_id}
+
     @app.get("/api/fund-managers/team-presets")
     def list_fund_manager_team_presets() -> dict[str, Any]:
         """Return curated multi-manager team presets for one-click portfolio team setup."""
@@ -714,10 +766,15 @@ def create_app(
         team_id: str,
         req: ApplyTeamPresetRequest | None = None,
     ) -> dict[str, Any]:
-        """Apply a curated team preset, replacing subordinate agents while keeping AI models."""
+        """Apply a curated team preset (replace desk or add concurrently) keeping AI models."""
         body = req or ApplyTeamPresetRequest()
         try:
-            res = fm_engine.apply_team_preset(team_id, total_budget_cad=body.total_budget_cad)
+            res = fm_engine.apply_team_preset(
+                team_id,
+                total_budget_cad=body.total_budget_cad,
+                mode=body.mode,
+                custom_name=body.team_name,
+            )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         _broadcast_event({"type": "fund_managers_updated", "updated_at": utc_now().isoformat()})
@@ -778,8 +835,12 @@ def create_app(
     @app.post("/api/fund-managers/agents")
     def create_fund_manager_agent(req: CreateOrUpdateAgentRequest) -> dict[str, Any]:
         """Create a new subordinate fund manager agent with an allocated CAD/USD budget."""
+        team_obj = repository.get_team(req.team_id) if req.team_id else None
+        resolved_team_name = team_obj.name if team_obj else req.team_name.strip()
         agent = FundManagerAgent(
             name=req.name.strip(),
+            team_id=req.team_id.strip(),
+            team_name=resolved_team_name,
             personality=req.personality,
             ai_provider=req.ai_provider.strip() or "deterministic",
             ai_model=req.ai_model.strip(),
@@ -807,7 +868,10 @@ def create_app(
         if agent is None:
             raise HTTPException(status_code=404, detail=f"Agent not found: {agent_id}")
         budget_delta = req.allocated_budget - agent.allocated_budget
+        team_obj = repository.get_team(req.team_id) if req.team_id else None
         agent.name = req.name.strip()
+        agent.team_id = req.team_id.strip()
+        agent.team_name = team_obj.name if team_obj else req.team_name.strip()
         agent.personality = req.personality
         agent.ai_provider = req.ai_provider.strip() or "deterministic"
         agent.ai_model = req.ai_model.strip()
@@ -864,7 +928,10 @@ def create_app(
     def run_fund_manager_cycle(req: RunCycleRequest | None = None) -> dict[str, Any]:
         """Run Chief supervision + subordinate consultation + execution cycle immediately."""
         body = req or RunCycleRequest()
-        result = fm_engine.run_cycle(agent_id=body.agent_id)
+        try:
+            result = fm_engine.run_cycle(agent_id=body.agent_id, team_id=body.team_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
         _broadcast_event(
             {
                 "type": "fund_managers_updated",
@@ -891,13 +958,18 @@ def create_app(
 
     @app.post("/api/fund-managers/paper-test/start")
     def start_paper_test(req: PaperStartRequest | None = Body(default=None)) -> dict[str, Any]:
-        """Start a sandboxed live-forward paper trading test across the current PM team."""
+        """Start a sandboxed live-forward paper trading test across the current or selected PM team."""
         body = req or PaperStartRequest()
-        sess = paper_lab.start_session(
-            name=body.name,
-            initial_capital_cad=body.initial_capital_cad,
-            benchmark_symbol=body.benchmark_symbol,
-        )
+        try:
+            sess = paper_lab.start_session(
+                name=body.name,
+                initial_capital_cad=body.initial_capital_cad,
+                benchmark_symbol=body.benchmark_symbol,
+                team_id=body.team_id,
+                team_preset_id=body.team_preset_id,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
         _broadcast_event({"type": "paper_lab_updated", "updated_at": utc_now().isoformat()})
         return sess.model_dump(mode="json")
 
@@ -929,21 +1001,42 @@ def create_app(
 
     @app.post("/api/fund-managers/paper-test/replay")
     def run_paper_historical_replay(req: PaperReplayRequest | None = Body(default=None)) -> dict[str, Any]:
-        """Run an instant multi-day historical replay test of the PM team and generate a report."""
+        """Run an instant multi-day historical replay test of a selected or full PM team."""
         body = req or PaperReplayRequest()
-        res = paper_lab.run_historical_replay(
-            name=body.name,
-            initial_capital_cad=body.initial_capital_cad,
-            days=body.days,
-            benchmark_symbol=body.benchmark_symbol,
-            apply_learning=body.apply_learning,
-        )
+        try:
+            res = paper_lab.run_historical_replay(
+                name=body.name,
+                initial_capital_cad=body.initial_capital_cad,
+                days=body.days,
+                benchmark_symbol=body.benchmark_symbol,
+                apply_learning=body.apply_learning,
+                team_id=body.team_id,
+                team_preset_id=body.team_preset_id,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
         if body.send_notification:
             rep = res["report"]
             notifier.send_alert(
                 "MapleFolio 고속 모의검증 리포트",
                 f"적합도: {rep['readiness_verdict']} ({rep['readiness_score']}점) | 수익률: {rep['total_return_pct']:+.2f}%",
             )
+        _broadcast_event({"type": "paper_lab_updated", "updated_at": utc_now().isoformat()})
+        return res
+
+    @app.post("/api/fund-managers/paper-test/replay-all-teams")
+    def run_all_teams_paper_replay(
+        req: PaperAllTeamsReplayRequest | None = Body(default=None),
+    ) -> dict[str, Any]:
+        """Run historical replay across every active team or all 5 team presets and rank results."""
+        body = req or PaperAllTeamsReplayRequest()
+        res = paper_lab.run_all_teams_replay(
+            initial_capital_cad=body.initial_capital_cad,
+            days=body.days,
+            benchmark_symbol=body.benchmark_symbol,
+            scope=body.scope,
+            apply_learning=body.apply_learning,
+        )
         _broadcast_event({"type": "paper_lab_updated", "updated_at": utc_now().isoformat()})
         return res
 

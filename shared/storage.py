@@ -18,6 +18,7 @@ from shared.schemas import (
     ChiefAgentConfig,
     ChiefSupervisionEvent,
     FundManagerAgent,
+    FundManagerTeam,
     InstitutionalDeskConfig,
     MarketOverview,
     OrderProposal,
@@ -696,6 +697,52 @@ class InvestmentRepository:
                 (limit,),
             ).fetchall()
         return [ChiefSupervisionEvent.model_validate_json(r["payload_json"]) for r in rows]
+
+    def list_teams(self) -> list[FundManagerTeam]:
+        """List all configured concurrent Fund Manager teams."""
+        raw = self.get_runtime_setting("fund_manager_teams")
+        if not raw:
+            return []
+        try:
+            items = json.loads(raw)
+        except Exception:
+            return []
+        teams: list[FundManagerTeam] = []
+        for item in items:
+            try:
+                teams.append(FundManagerTeam.model_validate(item))
+            except Exception:
+                continue
+        return teams
+
+    def save_teams(self, teams: list[FundManagerTeam]) -> list[FundManagerTeam]:
+        """Persist the list of concurrent Fund Manager teams."""
+        payload = json.dumps([t.model_dump(mode="json") for t in teams], ensure_ascii=False)
+        self.set_runtime_setting("fund_manager_teams", payload)
+        return teams
+
+    def get_team(self, team_instance_id: str) -> FundManagerTeam | None:
+        """Load a single Fund Manager team by its instance ID."""
+        for t in self.list_teams():
+            if t.team_instance_id == team_instance_id:
+                return t
+        return None
+
+    def upsert_team(self, team: FundManagerTeam) -> FundManagerTeam:
+        """Insert or update a concurrent Fund Manager team."""
+        teams = [t for t in self.list_teams() if t.team_instance_id != team.team_instance_id]
+        teams.append(team)
+        self.save_teams(teams)
+        return team
+
+    def delete_team(self, team_instance_id: str) -> bool:
+        """Delete a Fund Manager team by instance ID."""
+        teams = self.list_teams()
+        remaining = [t for t in teams if t.team_instance_id != team_instance_id]
+        if len(remaining) == len(teams):
+            return False
+        self.save_teams(remaining)
+        return True
 
     # --- Custom Universe, TFSA Ledger, Target Allocations & Equity History ---
 
