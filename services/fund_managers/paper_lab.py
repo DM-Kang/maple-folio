@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import json
 import math
 from typing import Any
 
 from services.api.orchestrator import InvestmentOrchestrator
-from services.fund_managers.engine import FundManagerEngine, TEAM_PRESET_CATALOG
+from services.fund_managers.engine import (
+    FundManagerEngine,
+    TEAM_PRESET_CATALOG,
+    collect_hybrid_urgent_reasons,
+    evaluate_hybrid_trigger,
+    is_north_american_market_open,
+)
 from services.market_data.cycle import evaluate_market_cycle
 from shared.schemas import (
     AgentExecutionPolicy,
@@ -32,6 +38,7 @@ from shared.schemas import (
     NewsItem,
     OrderSide,
     PaperAgentSummary,
+    PaperAutoStepConfig,
     PaperEquityPoint,
     PaperSymbolSummary,
     PaperTestModeType,
@@ -52,6 +59,7 @@ _HISTORY_KEY = "fm_paper_history"
 _LEARNING_KEY = "fm_learning_memory"
 _TEAM_COMPARE_KEY = "fm_paper_team_comparison"
 _YEARLY_STRESS_KEY = "fm_paper_yearly_stress"
+_AUTO_STEP_KEY = "fm_paper_auto_step_config"
 
 _HISTORICAL_PROXIES: dict[str, list[str]] = {
     "VFV.TO": ["SPY"],
@@ -286,6 +294,19 @@ class PaperTradingLab:
         except Exception:
             return None
 
+    def get_auto_step_config(self) -> PaperAutoStepConfig:
+        raw = self.repo.get_runtime_setting(_AUTO_STEP_KEY)
+        if not raw:
+            return PaperAutoStepConfig()
+        try:
+            return PaperAutoStepConfig.model_validate_json(raw)
+        except Exception:
+            return PaperAutoStepConfig()
+
+    def save_auto_step_config(self, cfg: PaperAutoStepConfig) -> PaperAutoStepConfig:
+        self.repo.set_runtime_setting(_AUTO_STEP_KEY, cfg.model_dump_json())
+        return cfg
+
     def get_overview_state(self) -> dict[str, Any]:
         active_sessions = self.list_active_sessions()
         active = active_sessions[0] if active_sessions else None
@@ -298,6 +319,7 @@ class PaperTradingLab:
             "learning_memory": learning.model_dump(mode="json"),
             "last_team_comparison": self.get_last_team_comparison(),
             "last_yearly_stress": self.get_last_yearly_stress(),
+            "auto_step_config": self.get_auto_step_config().model_dump(mode="json"),
         }
 
     # === Team Cloning & Virtual Execution Helpers ===
@@ -708,7 +730,7 @@ class PaperTradingLab:
 
         for ag in session.paper_agents:
             ag.trades_today = 0
-            self._recalc_agent_equity(ag, price_map, usd_cad)
+            self.fm_engine.supervise_agent(ag, chief, usd_cad, persist=False)
 
         for ag in session.paper_agents:
             if ag.status != AgentStatus.ACTIVE:
@@ -736,6 +758,7 @@ class PaperTradingLab:
             )
             comp_v, _ = self.fm_engine.compliance_officer_review(desk, ag, proposal, firm_metrics, rec)
             if decision == ChiefDecision.APPROVED and risk_v != DeskVerdict.VETO and comp_v != DeskVerdict.VETO:
+                ag.consecutive_rejections = 0
                 self._execute_virtual_trade(
                     session=session,
                     agent=ag,
@@ -752,7 +775,9 @@ class PaperTradingLab:
                     sim_dt=utc_now(),
                     sim_label=f"Cycle #{session.cycles_run + 1}",
                 )
-                self._recalc_agent_equity(ag, price_map, usd_cad)
+            else:
+                ag.consecutive_rejections += 1
+            self.fm_engine.supervise_agent(ag, chief, usd_cad, persist=False)
 
         total_eq = round(sum(a.total_value for a in session.paper_agents), 2)
         session.current_equity_cad = total_eq
@@ -795,6 +820,98 @@ class PaperTradingLab:
             if sess is not None:
                 updated.append(sess)
         return updated
+
+    def evaluate_and_step_auto(self, now_override: datetime | None = None) -> dict[str, Any]:
+        """Hybrid 2-tier live auto-step: market-hours gating + 60s zero-cost MTM + regular/urgent AI execution."""
+        active = [s for s in self.list_active_sessions() if s.status == PaperTestStatus.RUNNING]
+        if not active:
+            return {"stepped": False, "reason": "no_active_sessions"}
+
+        cfg = self.get_auto_step_config()
+        if not cfg.enabled:
+            return {"stepped": False, "reason": "disabled"}
+
+        now = now_override or utc_now()
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=timezone.utc)
+        else:
+            now = now.astimezone(timezone.utc)
+
+        open_today_utc = now
+        market_msg = "24시간 상시"
+        if cfg.market_hours_only:
+            is_open, open_today_utc, market_msg = is_north_american_market_open(now)
+            if not is_open:
+                return {"stepped": False, "reason": "market_closed", "market_status": market_msg}
+
+        overview, _ = self.orchestrator.ensure_seeded_intelligence()
+        usd_cad = overview.usd_cad_rate
+        quotes = self.orchestrator.market_provider.list_universe()
+        quote_map = {q.symbol: q for q in quotes}
+        price_map = {q.symbol: q.price for q in quotes}
+        phase = overview.cycle_signal.phase.value
+        all_paper_agents = [ag for sess in active for ag in sess.paper_agents]
+
+        # Tier 1: Zero-cost live MTM & position-level urgent trigger check (identical algorithm to live)
+        for sess in active:
+            for ag in sess.paper_agents:
+                self._recalc_agent_equity(ag, price_map, usd_cad)
+            tot_eq = round(sum(a.total_value for a in sess.paper_agents), 2)
+            sess.current_equity_cad = tot_eq
+            sess.peak_equity_cad = round(max(sess.peak_equity_cad, tot_eq), 2)
+            dd = (
+                round(max(0.0, (sess.peak_equity_cad - tot_eq) / sess.peak_equity_cad * 100.0), 2)
+                if sess.peak_equity_cad > 0
+                else 0.0
+            )
+            sess.max_drawdown_pct = round(max(sess.max_drawdown_pct, dd), 2)
+        self._save_active_sessions(active)
+
+        urgent_reasons = collect_hybrid_urgent_reasons(
+            agents=all_paper_agents,
+            overview=overview,
+            quote_map=quote_map,
+            last_market_phase=cfg.last_market_phase,
+            price_move_trigger_pct=cfg.price_move_trigger_pct,
+        )
+        should_step, trigger, next_min = evaluate_hybrid_trigger(
+            now_utc=now,
+            market_hours_only=cfg.market_hours_only,
+            open_today_utc=open_today_utc,
+            market_msg=market_msg,
+            last_step_at=cfg.last_step_at,
+            regular_interval_minutes=cfg.regular_interval_minutes,
+            urgent_cooldown_minutes=cfg.urgent_cooldown_minutes,
+            urgent_reasons=urgent_reasons,
+        )
+        if not should_step:
+            cfg.last_market_phase = phase
+            self.save_auto_step_config(cfg)
+            return {
+                "stepped": False,
+                "reason": "interval_not_elapsed",
+                "mtm_updated": True,
+                "market_status": market_msg,
+                "next_regular_in_min": next_min,
+            }
+
+        updated = self.step_all_forward_sessions()
+        cfg.last_step_at = now
+        cfg.last_trigger_reason = trigger
+        cfg.last_market_phase = phase
+        self.save_auto_step_config(cfg)
+        self.repo.append_audit_log(
+            AuditLogEntry(
+                event_type="PAPER_HYBRID_AUTO_STEP",
+                summary=f"하이브리드 모의투자 스텝 실행 ({len(updated)}개 팀) — 사유: {trigger}",
+            )
+        )
+        return {
+            "stepped": True,
+            "count": len(updated),
+            "trigger": trigger,
+            "stepped_at": now.isoformat(),
+        }
 
     def finish_session(self, apply_learning: bool = True, session_id: str | None = None) -> dict[str, Any]:
         session = self.get_active_session(session_id)

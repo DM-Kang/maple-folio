@@ -802,3 +802,19 @@ class AgentLearningMemory(BaseModel):
     symbol_score_adjustments: dict[str, float] = Field(default_factory=dict)
     lessons: list[str] = Field(default_factory=list)
     updated_at: datetime = Field(default_factory=utc_now)
+
+
+class PaperAutoStepConfig(BaseModel):
+    """Shared hybrid 2-tier auto-step schedule for both live Paper Test and live Fund Manager Mode."""
+
+    enabled: bool = True
+    market_hours_only: bool = True
+    regular_interval_minutes: int = Field(default=240, ge=15, le=1440)
+    urgent_cooldown_minutes: int = Field(default=15, ge=5, le=240)
+    price_move_trigger_pct: float = Field(default=3.0, ge=1.0, le=20.0)
+    last_step_at: datetime | None = None
+    last_trigger_reason: str = ""
+    last_market_phase: str = ""
+    live_last_step_at: datetime | None = None
+    live_last_trigger_reason: str = ""
+    live_last_market_phase: str = ""

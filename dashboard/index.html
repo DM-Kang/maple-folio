@@ -503,6 +503,15 @@
             <button onclick="runAllTeamsPaperReplay('presets')">5개 팀 프리셋 전체 비교 테스트</button>
             <button class="primary" onclick="runYearlyStressTest()">30년 연도별 스트레스 테스트 &amp; 학습</button>
           </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px;padding:7px;background:#0d1422;border:1px solid var(--border);border-radius:8px;font-size:11.5px;">
+            <span style="color:var(--muted);">실시간 하이브리드 자동스텝 (60초 무료 감시 + 급변 시 즉시 대응):</span>
+            <select id="paperAutoStepEnabled" style="width:auto;"><option value="true">하이브리드 활성</option><option value="false">수동 스텝만</option></select>
+            <select id="paperAutoStepMarketHoursOnly" style="width:auto;"><option value="true">정규장만 (평일 09:30~16:00 ET)</option><option value="false">24시간 상시</option></select>
+            <select id="paperAutoStepInterval" style="width:auto;"><option value="180">정기 3시간 (180분)</option><option value="240">정기 4시간 (240분)</option><option value="360">정기 6시간 (360분)</option><option value="720">정기 12시간 (720분)</option></select>
+            <select id="paperAutoStepMovePct" style="width:auto;"><option value="2">급변 ±2%</option><option value="3">급변 ±3%</option><option value="5">급변 ±5%</option></select>
+            <button class="primary" style="padding:4px 8px;" onclick="savePaperAutoStepConfig()">자동스텝 저장</button>
+            <span id="paperAutoStepBadge" class="badge blue">대기</span>
+          </div>
           <div id="paperActiveBar" style="display:flex;gap:8px;flex-wrap:wrap;font-size:12px;"></div>
         </div>
 
@@ -1699,6 +1708,26 @@
       setFieldValueSafe('paperAutoLearnEnabled', String(mem.auto_learn_enabled ?? true));
       setFieldValueSafe('paperAutoLearnInterval', String(mem.auto_learn_interval_days ?? 7));
       setFieldValueSafe('paperAutoLearnWindow', String(mem.auto_learn_window_days ?? 60));
+
+      const asc = data.auto_step_config || {};
+      setFieldValueSafe('paperAutoStepEnabled', String(asc.enabled ?? true));
+      setFieldValueSafe('paperAutoStepMarketHoursOnly', String(asc.market_hours_only ?? true));
+      setFieldValueSafe('paperAutoStepInterval', String(asc.regular_interval_minutes ?? 240));
+      setFieldValueSafe('paperAutoStepMovePct', String(asc.price_move_trigger_pct ?? 3));
+      const ascBadge = document.getElementById('paperAutoStepBadge');
+      if (ascBadge) {
+        const marketTag = (asc.market_hours_only ?? true) ? '정규장만' : '24시간 상시';
+        if (!asc.enabled) {
+          ascBadge.textContent = '수동 모드';
+          ascBadge.className = 'badge amber';
+        } else if (asc.last_trigger_reason) {
+          ascBadge.textContent = `[${marketTag}] 최근: ${asc.last_trigger_reason}`;
+          ascBadge.className = 'badge green';
+        } else {
+          ascBadge.textContent = `활성 (${marketTag} · 정기 ${asc.regular_interval_minutes ?? 240}분 · 급변 ±${asc.price_move_trigger_pct ?? 3}%)`;
+          ascBadge.className = 'badge green';
+        }
+      }
       const adjEntries = Object.entries(mem.symbol_score_adjustments || {});
       const lastAutoTxt = mem.last_auto_learned_at ? new Date(mem.last_auto_learned_at).toLocaleString('ko-KR') : '아직 실행 안 됨';
       document.getElementById('paperLearningBox').innerHTML = `
@@ -2152,6 +2181,21 @@
       const top = res.top_team;
       showToast(top ? `정기 학습 완료 (1위: ${top.team_name} ${top.total_return_pct >= 0 ? '+' : ''}${top.total_return_pct}%)` : '정기 학습 완료');
       await Promise.all([loadPaperLab(), loadAudit()]);
+    }
+
+    async function savePaperAutoStepConfig() {
+      const current = PAPER_STATE?.auto_step_config || {};
+      const payload = {
+        ...current,
+        enabled: document.getElementById('paperAutoStepEnabled').value === 'true',
+        market_hours_only: document.getElementById('paperAutoStepMarketHoursOnly').value === 'true',
+        regular_interval_minutes: Number(document.getElementById('paperAutoStepInterval').value) || 240,
+        price_move_trigger_pct: Number(document.getElementById('paperAutoStepMovePct').value) || 3,
+      };
+      await api('/api/fund-managers/paper-test/auto-step', { method: 'PUT', body: JSON.stringify(payload) });
+      clearFormDrafts(['paperAutoStepEnabled', 'paperAutoStepMarketHoursOnly', 'paperAutoStepInterval', 'paperAutoStepMovePct']);
+      showToast(`하이브리드 자동스텝 저장 완료 (${payload.market_hours_only ? '정규장만' : '24시간 상시'} · 정기 ${payload.regular_interval_minutes}분 · 급변 ±${payload.price_move_trigger_pct}%).`);
+      await loadPaperLab();
     }
 
     async function resetPaperLearning() {

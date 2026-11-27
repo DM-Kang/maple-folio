@@ -37,6 +37,7 @@ from shared.schemas import (
     InstitutionalDeskConfig,
     OrderSide,
     OrderType,
+    PaperAutoStepConfig,
     PortfolioSettings,
     ProposalStatus,
     TargetAllocationItem,
@@ -359,23 +360,24 @@ def create_app(
                     chief_cfg = repository.get_chief_config()
                     ps_live = repository.get_portfolio_settings()
                     if chief_cfg.fund_manager_mode_enabled and not ps_live.emergency_stop:
-                        cycle_res = await asyncio.to_thread(fm_engine.run_cycle)
-                        if cycle_res["supervision_events_count"] > 0 and notifier.get_settings().notify_on_suspension:
-                            for evt in cycle_res["supervision_events"]:
+                        cycle_res = await asyncio.to_thread(fm_engine.evaluate_and_run_live_cycle)
+                        if cycle_res.get("supervision_events_count", 0) > 0 and notifier.get_settings().notify_on_suspension:
+                            for evt in cycle_res.get("supervision_events", []):
                                 if "SUSPENDED" in str(evt.get("event_type", "")):
                                     await asyncio.to_thread(
                                         notifier.send_alert,
                                         "대장 에이전트 활동 중지 알림",
                                         f"{evt.get('agent_name')}: {evt.get('reason')}",
                                     )
-                        _broadcast_event(
-                            {
-                                "type": "fund_managers_updated",
-                                "updated_at": utc_now().isoformat(),
-                                "consultations_count": cycle_res["consultations_count"],
-                                "supervision_events_count": cycle_res["supervision_events_count"],
-                            }
-                        )
+                        if cycle_res.get("ran") or cycle_res.get("supervision_events_count", 0) > 0 or cycle_res.get("mtm_updated"):
+                            _broadcast_event(
+                                {
+                                    "type": "fund_managers_updated",
+                                    "updated_at": utc_now().isoformat(),
+                                    "consultations_count": cycle_res.get("consultations_count", 0),
+                                    "supervision_events_count": cycle_res.get("supervision_events_count", 0),
+                                }
+                            )
                     else:
                         await asyncio.to_thread(fm_engine.supervise_all_agents)
 
@@ -396,9 +398,10 @@ def create_app(
                         if learn_res.get("ran"):
                             _broadcast_event({"type": "paper_lab_updated", "updated_at": utc_now().isoformat()})
 
-                    if not ps_live.emergency_stop and paper_lab.get_active_session() is not None:
-                        await asyncio.to_thread(paper_lab.step_forward_session)
-                        _broadcast_event({"type": "paper_lab_updated", "updated_at": utc_now().isoformat()})
+                    if not ps_live.emergency_stop and paper_lab.list_active_sessions():
+                        auto_step_res = await asyncio.to_thread(paper_lab.evaluate_and_step_auto)
+                        if auto_step_res.get("stepped") or auto_step_res.get("mtm_updated"):
+                            _broadcast_event({"type": "paper_lab_updated", "updated_at": utc_now().isoformat()})
 
                     wl = repository.list_watchlist()
                     if wl:
@@ -1177,6 +1180,11 @@ def create_app(
     def reset_paper_learning() -> dict[str, Any]:
         """Clear accumulated adaptive learning memory."""
         return paper_lab.reset_learning_memory().model_dump(mode="json")
+
+    @app.put("/api/fund-managers/paper-test/auto-step")
+    def update_paper_auto_step(req: PaperAutoStepConfig) -> dict[str, Any]:
+        """Configure hybrid 2-tier auto-step schedule (regular interval + urgent market trigger)."""
+        return paper_lab.save_auto_step_config(req).model_dump(mode="json")
 
     # --- Market Search, Custom Universe & Economic Calendar ---
 

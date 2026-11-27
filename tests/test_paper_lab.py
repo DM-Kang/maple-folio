@@ -325,6 +325,196 @@ class PaperTestLabTests(unittest.TestCase):
             ran_due = lab.run_scheduled_learning(force=False)
             self.assertTrue(ran_due["ran"])
 
+    def test_hybrid_auto_step_regular_interval_and_urgent_crash_trigger(self) -> None:
+        from datetime import datetime, timedelta, timezone
+        from zoneinfo import ZoneInfo
+        from services.api.orchestrator import InvestmentOrchestrator
+        from services.fund_managers.engine import FundManagerEngine
+        from services.fund_managers.paper_lab import PaperTradingLab
+        from shared.schemas import MarketCyclePhase
+
+        et_tz = ZoneInfo("America/Toronto")
+        # Fixed trading day: Wednesday 10:00 ET, and off-hours: Wednesday 22:00 ET & Saturday 14:00 ET
+        wed_open_utc = datetime(2026, 11, 25, 10, 0, tzinfo=et_tz).astimezone(timezone.utc)
+        wed_night_utc = datetime(2026, 11, 25, 22, 0, tzinfo=et_tz).astimezone(timezone.utc)
+        sat_afternoon_utc = datetime(2026, 11, 28, 14, 0, tzinfo=et_tz).astimezone(timezone.utc)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            cfg = Settings(MAPLE_HOME=home, MAPLE_DRY_RUN=True, MAPLE_LIVE_MARKET_DATA=False)
+            repo = InvestmentRepository(db_path=home / "paper_hybrid.db", settings=cfg)
+            app = create_app(settings=cfg, repo=repo)
+            client = TestClient(app)
+
+            # Configure hybrid auto-step via API (market_hours_only=True, 360m regular, 15m urgent cooldown, 3% trigger)
+            put_res = client.put(
+                "/api/fund-managers/paper-test/auto-step",
+                json={
+                    "enabled": True,
+                    "market_hours_only": True,
+                    "regular_interval_minutes": 360,
+                    "urgent_cooldown_minutes": 15,
+                    "price_move_trigger_pct": 3.0,
+                },
+            )
+            self.assertEqual(put_res.status_code, 200)
+            self.assertTrue(put_res.json()["market_hours_only"])
+            self.assertEqual(put_res.json()["regular_interval_minutes"], 360)
+
+            # Start 2 concurrent preset teams
+            client.post("/api/fund-managers/paper-test/start", json={"team_preset_id": "capital_shield"})
+            client.post("/api/fund-managers/paper-test/start", json={"team_preset_id": "high_alpha_growth"})
+
+            orch = InvestmentOrchestrator(repo=repo, settings=cfg)
+            lab = PaperTradingLab(repo=repo, orchestrator=orch, fm_engine=FundManagerEngine(repo=repo, orchestrator=orch))
+
+            # Overnight or weekend evaluations must skip AI step cleanly when market_hours_only=True
+            night_skip = lab.evaluate_and_step_auto(now_override=wed_night_utc)
+            self.assertFalse(night_skip["stepped"])
+            self.assertEqual(night_skip["reason"], "market_closed")
+
+            weekend_skip = lab.evaluate_and_step_auto(now_override=sat_afternoon_utc)
+            self.assertFalse(weekend_skip["stepped"])
+            self.assertEqual(weekend_skip["reason"], "market_closed")
+
+            # If last_step_at was yesterday afternoon (2 hours before 10:00 ET open = 15h ago? No, say 20:00 ET yesterday, or 15:50 ET yesterday -> < 360m? No, 15:50 ET is 18h10m before 10:00 ET, or even if regular interval were 1440m, opening bell triggers!)
+            asc = lab.get_auto_step_config()
+            asc.regular_interval_minutes = 720
+            asc.last_step_at = wed_open_utc - timedelta(hours=4)  # e.g. 06:00 ET (< open_today_utc 09:30 ET)
+            lab.save_auto_step_config(asc)
+
+            # At 10:00 ET market open, triggers immediately because last_step_at < open_today_utc even with 720m interval
+            first = lab.evaluate_and_step_auto(now_override=wed_open_utc)
+            self.assertTrue(first["stepped"])
+            self.assertEqual(first["count"], 2)
+            self.assertIn("장 시작", first["trigger"])
+
+            # Immediate re-evaluation 5m later in calm market updates MTM only and skips LLM step
+            second = lab.evaluate_and_step_auto(now_override=wed_open_utc + timedelta(minutes=5))
+            self.assertFalse(second["stepped"])
+            self.assertTrue(second["mtm_updated"])
+            self.assertEqual(second["reason"], "interval_not_elapsed")
+
+            # After 20m (> urgent cooldown 15m) during market hours, simulate sudden CRASH signal -> urgent trigger fires immediately
+            ov, recs = orch.ensure_seeded_intelligence()
+            ov.cycle_signal.phase = MarketCyclePhase.CRASH
+            ov.cycle_signal.crash_risk_score = 85.0
+            orch.ensure_seeded_intelligence = lambda: (ov, recs)  # type: ignore[method-assign]
+
+            urgent = lab.evaluate_and_step_auto(now_override=wed_open_utc + timedelta(minutes=20))
+            self.assertTrue(urgent["stepped"])
+            self.assertIn("긴급 대응", urgent["trigger"])
+
+    def test_live_and_paper_share_hybrid_market_hours_scheduler(self) -> None:
+        from datetime import datetime, timedelta, timezone
+        from zoneinfo import ZoneInfo
+        from services.api.orchestrator import InvestmentOrchestrator
+        from services.fund_managers.engine import FundManagerEngine
+        from shared.schemas import MarketCyclePhase
+
+        et_tz = ZoneInfo("America/Toronto")
+        wed_open_utc = datetime(2026, 11, 25, 10, 0, tzinfo=et_tz).astimezone(timezone.utc)
+        wed_night_utc = datetime(2026, 11, 25, 22, 0, tzinfo=et_tz).astimezone(timezone.utc)
+        sat_afternoon_utc = datetime(2026, 11, 28, 14, 0, tzinfo=et_tz).astimezone(timezone.utc)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            cfg = Settings(MAPLE_HOME=home, MAPLE_DRY_RUN=True, MAPLE_LIVE_MARKET_DATA=False)
+            repo = InvestmentRepository(db_path=home / "live_hybrid.db", settings=cfg)
+            app = create_app(settings=cfg, repo=repo)
+            client = TestClient(app)
+
+            client.put(
+                "/api/fund-managers/paper-test/auto-step",
+                json={
+                    "enabled": True,
+                    "market_hours_only": True,
+                    "regular_interval_minutes": 360,
+                    "urgent_cooldown_minutes": 15,
+                    "price_move_trigger_pct": 3.0,
+                },
+            )
+            chief = repo.get_chief_config()
+            chief.fund_manager_mode_enabled = True
+            repo.save_chief_config(chief)
+
+            orch = InvestmentOrchestrator(repo=repo, settings=cfg)
+            fm_engine = FundManagerEngine(repo=repo, orchestrator=orch)
+            fm_engine.ensure_default_team()
+
+            # Weekend & overnight live evaluations skip AI run_cycle cleanly
+            night = fm_engine.evaluate_and_run_live_cycle(now_override=wed_night_utc)
+            self.assertFalse(night["ran"])
+            self.assertEqual(night["reason"], "market_closed")
+
+            weekend = fm_engine.evaluate_and_run_live_cycle(now_override=sat_afternoon_utc)
+            self.assertFalse(weekend["ran"])
+            self.assertEqual(weekend["reason"], "market_closed")
+
+            # Market open catch-up runs cycle immediately
+            opened = fm_engine.evaluate_and_run_live_cycle(now_override=wed_open_utc)
+            self.assertTrue(opened["ran"])
+            self.assertIn("장 시작", opened["trigger"])
+
+            # Calm re-evaluation 5m later runs zero-cost supervision only and skips AI cycle
+            calm = fm_engine.evaluate_and_run_live_cycle(now_override=wed_open_utc + timedelta(minutes=5))
+            self.assertFalse(calm["ran"])
+            self.assertTrue(calm["mtm_updated"])
+            self.assertEqual(calm["reason"], "interval_not_elapsed")
+
+            # After 20m (> 15m cooldown), CRASH phase shift triggers immediate live cycle
+            ov, recs = orch.ensure_seeded_intelligence()
+            ov.cycle_signal.phase = MarketCyclePhase.CRASH
+            ov.cycle_signal.crash_risk_score = 88.0
+            orch.ensure_seeded_intelligence = lambda: (ov, recs)  # type: ignore[method-assign]
+
+            urgent = fm_engine.evaluate_and_run_live_cycle(now_override=wed_open_utc + timedelta(minutes=20))
+            self.assertTrue(urgent["ran"])
+            self.assertIn("긴급 대응", urgent["trigger"])
+
+    def test_paper_step_applies_chief_drawdown_auto_suspension_like_live(self) -> None:
+        from services.api.orchestrator import InvestmentOrchestrator
+        from services.fund_managers.engine import FundManagerEngine
+        from services.fund_managers.paper_lab import PaperTradingLab
+        from shared.schemas import AgentPosition, AgentStatus, AssetType, Currency
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            cfg = Settings(MAPLE_HOME=home, MAPLE_DRY_RUN=True, MAPLE_LIVE_MARKET_DATA=False)
+            repo = InvestmentRepository(db_path=home / "paper_sup.db", settings=cfg)
+            orch = InvestmentOrchestrator(repo=repo, settings=cfg)
+            fm_engine = FundManagerEngine(repo=repo, orchestrator=orch)
+            lab = PaperTradingLab(repo=repo, orchestrator=orch, fm_engine=fm_engine)
+
+            sess = lab.start_session(name="감독 테스트", initial_capital_cad=10000.0, team_preset_id="capital_shield")
+            target_ag = sess.paper_agents[0]
+            # Simulate severe loss breaching drawdown limit on sandboxed paper agent clone
+            target_ag.cash_balance = 100.0
+            target_ag.peak_value = target_ag.allocated_budget
+            target_ag.positions = [
+                AgentPosition(
+                    symbol="XEQT.TO",
+                    name="iShares Core Equity ETF",
+                    asset_type=AssetType.ETF,
+                    currency=Currency.CAD,
+                    quantity=1.0,
+                    avg_cost=target_ag.allocated_budget * 0.9,
+                    market_price=30.0,
+                    market_value=30.0,
+                    unrealized_pnl=-1000.0,
+                )
+            ]
+            lab._save_active_session(sess)
+
+            real_events_before = len(repo.list_supervision_events(50))
+            stepped = lab.step_forward_session(sess.session_id)
+            self.assertIsNotNone(stepped)
+            assert stepped is not None
+            self.assertEqual(stepped.paper_agents[0].status, AgentStatus.SUSPENDED_BY_CHIEF)
+            self.assertIn("최대 허용 손실폭 초과", stepped.paper_agents[0].suspended_reason)
+            # Confirm sandbox isolation: no supervision events polluted the live repository
+            self.assertEqual(len(repo.list_supervision_events(50)), real_events_before)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 import json
 import math
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from services.api.orchestrator import InvestmentOrchestrator, ProposalError
 from services.recommender.model_sync import AIModelRegistry
@@ -30,10 +31,91 @@ from shared.schemas import (
     MarketOverview,
     MarketRegime,
     OrderSide,
+    PaperAutoStepConfig,
     Recommendation,
     utc_now,
 )
 from shared.storage import InvestmentRepository
+
+
+def is_north_american_market_open(now_utc: datetime | None = None) -> tuple[bool, datetime, str]:
+    """Return (is_open, open_today_utc, reason) for TSX/NYSE regular hours (Mon-Fri 09:30-16:00 ET)."""
+    current = now_utc or utc_now()
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    else:
+        current = current.astimezone(timezone.utc)
+    try:
+        et_tz: Any = ZoneInfo("America/Toronto")
+    except Exception:
+        et_tz = timezone(timedelta(hours=-5))
+    local_now = current.astimezone(et_tz)
+    open_local = local_now.replace(hour=9, minute=30, second=0, microsecond=0)
+    close_local = local_now.replace(hour=16, minute=0, second=0, microsecond=0)
+    open_today_utc = open_local.astimezone(timezone.utc)
+    if local_now.weekday() >= 5:
+        return False, open_today_utc, f"주말 휴장 ({local_now.strftime('%a %H:%M ET')})"
+    if local_now < open_local or local_now >= close_local:
+        return False, open_today_utc, f"정규장 외 시간 ({local_now.strftime('%H:%M ET')}, 개장 09:30~16:00 ET)"
+    return True, open_today_utc, f"정규장 중 ({local_now.strftime('%H:%M ET')})"
+
+
+def collect_hybrid_urgent_reasons(
+    agents: list[FundManagerAgent],
+    overview: MarketOverview,
+    quote_map: dict[str, Any],
+    last_market_phase: str,
+    price_move_trigger_pct: float,
+) -> list[str]:
+    """Collect regime/volatility/stop-loss urgent triggers identically for live and paper."""
+    phase = overview.cycle_signal.phase.value
+    urgent_reasons: list[str] = []
+    if phase in {"CRASH", "BREAKOUT"} and (
+        (last_market_phase and last_market_phase != phase)
+        or overview.cycle_signal.crash_risk_score >= 70.0
+    ):
+        urgent_reasons.append(f"국면 {phase} 진입(위험 {overview.cycle_signal.crash_risk_score:.0f})")
+
+    for ag in agents:
+        if ag.status != AgentStatus.ACTIVE:
+            continue
+        for pos in ag.positions:
+            q = quote_map.get(pos.symbol)
+            if q and abs(q.change_pct_1d) >= price_move_trigger_pct:
+                urgent_reasons.append(f"{pos.symbol} 일간 {q.change_pct_1d:+.1f}% 급변")
+            if pos.avg_cost > 0:
+                pnl_pct = ((pos.market_price - pos.avg_cost) / pos.avg_cost) * 100.0
+                if pnl_pct <= -max(5.0, ag.max_drawdown_pct * 0.75):
+                    urgent_reasons.append(f"{pos.symbol} 손절선 근접({pnl_pct:.1f}%)")
+    return urgent_reasons
+
+
+def evaluate_hybrid_trigger(
+    now_utc: datetime,
+    market_hours_only: bool,
+    open_today_utc: datetime,
+    market_msg: str,
+    last_step_at: datetime | None,
+    regular_interval_minutes: int,
+    urgent_cooldown_minutes: int,
+    urgent_reasons: list[str],
+) -> tuple[bool, str, float]:
+    """Evaluate hybrid 2-tier trigger priority: urgent -> opening bell -> regular interval."""
+    normalized_last = last_step_at
+    if normalized_last is not None:
+        normalized_last = (
+            normalized_last.replace(tzinfo=timezone.utc)
+            if normalized_last.tzinfo is None
+            else normalized_last.astimezone(timezone.utc)
+        )
+    elapsed_min = (now_utc - normalized_last).total_seconds() / 60.0 if normalized_last is not None else 1e9
+    if urgent_reasons and elapsed_min >= urgent_cooldown_minutes:
+        return True, f"긴급 대응: {', '.join(list(dict.fromkeys(urgent_reasons))[:2])}", 0.0
+    if market_hours_only and (normalized_last is None or normalized_last < open_today_utc):
+        return True, f"정규장 시작 자동 스텝 ({market_msg})", 0.0
+    if elapsed_min >= regular_interval_minutes:
+        return True, f"정기 주기 ({regular_interval_minutes}분)", 0.0
+    return False, "", round(max(0.0, regular_interval_minutes - elapsed_min), 1)
 
 
 PERSONALITY_CATALOG: list[dict[str, str]] = [
@@ -633,13 +715,14 @@ class FundManagerEngine:
         agent: FundManagerAgent,
         chief: ChiefAgentConfig,
         usd_cad_rate: float,
+        persist: bool = True,
     ) -> list[ChiefSupervisionEvent]:
         """Mark-to-market agent and suspend immediately if drawdown or anomaly rules trigger."""
         events: list[ChiefSupervisionEvent] = []
         self.mark_to_market(agent, usd_cad_rate)
 
         if chief.auto_suspend_enabled and agent.status == AgentStatus.ACTIVE:
-            team = self.repo.get_team(agent.team_id) if agent.team_id else None
+            team = self.repo.get_team(agent.team_id) if (persist and agent.team_id) else None
             dd_limit = min(
                 agent.max_drawdown_pct,
                 team.max_drawdown_pct if team is not None else chief.global_max_drawdown_pct,
@@ -684,18 +767,20 @@ class FundManagerEngine:
                         "consecutive_rejections": agent.consecutive_rejections,
                     },
                 )
-                self.repo.save_supervision_event(evt)
-                self.repo.append_audit_log(
-                    AuditLogEntry(
-                        event_type=suspend_type,
-                        symbol=agent.name,
-                        summary=f"[대장 감시 중지] {agent.name}: {reason}",
-                        details=evt.metrics,
+                if persist:
+                    self.repo.save_supervision_event(evt)
+                    self.repo.append_audit_log(
+                        AuditLogEntry(
+                            event_type=suspend_type,
+                            symbol=agent.name,
+                            summary=f"[대장 감시 중지] {agent.name}: {reason}",
+                            details=evt.metrics,
+                        )
                     )
-                )
                 events.append(evt)
 
-        self.repo.save_agent(agent)
+        if persist:
+            self.repo.save_agent(agent)
         return events
 
     def supervise_all_agents(self) -> list[ChiefSupervisionEvent]:
@@ -1819,6 +1904,104 @@ class FundManagerEngine:
             "supervision_events_count": len(sup_events),
             "consultations": [c.model_dump(mode="json") for c in consultations],
             "supervision_events": [e.model_dump(mode="json") for e in sup_events],
+        }
+
+    def evaluate_and_run_live_cycle(self, now_override: datetime | None = None) -> dict[str, Any]:
+        """Run live Fund Manager cycle with the exact same market-hours hybrid 2-tier schedule as Paper Test."""
+        ps = self.repo.get_portfolio_settings()
+        chief = self.repo.get_chief_config()
+        if ps.emergency_stop or not chief.fund_manager_mode_enabled:
+            return {
+                "ran": False,
+                "reason": "disabled_or_emergency",
+                "consultations_count": 0,
+                "supervision_events_count": 0,
+                "supervision_events": [],
+            }
+
+        raw_cfg = self.repo.get_runtime_setting("fm_paper_auto_step_config")
+        if raw_cfg:
+            try:
+                cfg = PaperAutoStepConfig.model_validate_json(raw_cfg)
+            except Exception:
+                cfg = PaperAutoStepConfig()
+        else:
+            cfg = PaperAutoStepConfig()
+
+        now = now_override or utc_now()
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=timezone.utc)
+        else:
+            now = now.astimezone(timezone.utc)
+
+        open_today_utc = now
+        market_msg = "24시간 상시"
+        if cfg.market_hours_only:
+            is_open, open_today_utc, market_msg = is_north_american_market_open(now)
+            if not is_open:
+                return {
+                    "ran": False,
+                    "reason": "market_closed",
+                    "market_status": market_msg,
+                    "consultations_count": 0,
+                    "supervision_events_count": 0,
+                    "supervision_events": [],
+                }
+
+        sup_events = self.supervise_all_agents()
+        overview, _ = self.orchestrator.ensure_seeded_intelligence()
+        quotes = self.orchestrator.market_provider.list_universe()
+        quote_map = {q.symbol: q for q in quotes}
+        phase = overview.cycle_signal.phase.value
+        agents = [a for a in self.repo.list_agents() if a.status == AgentStatus.ACTIVE]
+
+        urgent_reasons = collect_hybrid_urgent_reasons(
+            agents=agents,
+            overview=overview,
+            quote_map=quote_map,
+            last_market_phase=cfg.live_last_market_phase,
+            price_move_trigger_pct=cfg.price_move_trigger_pct,
+        )
+        should_run, trigger, next_min = evaluate_hybrid_trigger(
+            now_utc=now,
+            market_hours_only=cfg.market_hours_only,
+            open_today_utc=open_today_utc,
+            market_msg=market_msg,
+            last_step_at=cfg.live_last_step_at,
+            regular_interval_minutes=cfg.regular_interval_minutes,
+            urgent_cooldown_minutes=cfg.urgent_cooldown_minutes,
+            urgent_reasons=urgent_reasons,
+        )
+        if not should_run:
+            cfg.live_last_market_phase = phase
+            self.repo.set_runtime_setting("fm_paper_auto_step_config", cfg.model_dump_json())
+            return {
+                "ran": False,
+                "reason": "interval_not_elapsed",
+                "mtm_updated": True,
+                "market_status": market_msg,
+                "next_regular_in_min": next_min,
+                "consultations_count": 0,
+                "supervision_events_count": len(sup_events),
+                "supervision_events": [e.model_dump(mode="json") for e in sup_events],
+            }
+
+        res = self.run_cycle()
+        cfg.live_last_step_at = now
+        cfg.live_last_trigger_reason = trigger
+        cfg.live_last_market_phase = phase
+        self.repo.set_runtime_setting("fm_paper_auto_step_config", cfg.model_dump_json())
+        self.repo.append_audit_log(
+            AuditLogEntry(
+                event_type="LIVE_HYBRID_AUTO_CYCLE",
+                summary=f"실투자 하이브리드 자동 사이클 실행 (상담 {res.get('consultations_count', 0)}건) — 사유: {trigger}",
+            )
+        )
+        return {
+            **res,
+            "ran": True,
+            "trigger": trigger,
+            "stepped_at": now.isoformat(),
         }
 
     def discover_new_preset(
