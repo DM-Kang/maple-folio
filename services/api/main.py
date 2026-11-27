@@ -242,6 +242,12 @@ class AICredentialsRequest(BaseModel):
     clear_anthropic: bool = False
 
 
+class ApplyTeamPresetRequest(BaseModel):
+    """Apply a curated Fund Manager team preset scaled to a total CAD budget."""
+
+    total_budget_cad: float = Field(default=10000.0, ge=500.0, le=10000000.0)
+
+
 def create_app(
     settings: Settings | None = None,
     repo: InvestmentRepository | None = None,
@@ -321,6 +327,18 @@ def create_app(
                         )
                     else:
                         await asyncio.to_thread(fm_engine.supervise_all_agents)
+
+                    if not ps_live.emergency_stop:
+                        review_res = await asyncio.to_thread(fm_engine.run_talent_review, False)
+                        if review_res.get("ran"):
+                            _broadcast_event({"type": "fund_managers_updated", "updated_at": utc_now().isoformat()})
+                            if review_res.get("fired_count", 0) > 0 or review_res.get("discovered_preset"):
+                                disc_name = (review_res.get("discovered_preset") or {}).get("name", "-")
+                                await asyncio.to_thread(
+                                    notifier.send_alert,
+                                    "대장 CIO 정기 인사평가 완료",
+                                    f"해고된 부진 PM: {review_res.get('fired_count', 0)}명 | 신규 발굴 프리셋: {disc_name}",
+                                )
 
                     if not ps_live.emergency_stop and paper_lab.get_active_session() is not None:
                         await asyncio.to_thread(paper_lab.step_forward_session)
@@ -686,6 +704,25 @@ def create_app(
         """Return Chief CIO config, subordinate agents, consultations, and supervision events."""
         return fm_engine.get_state()
 
+    @app.get("/api/fund-managers/team-presets")
+    def list_fund_manager_team_presets() -> dict[str, Any]:
+        """Return curated multi-manager team presets for one-click portfolio team setup."""
+        return {"team_presets": fm_engine.list_team_presets()}
+
+    @app.post("/api/fund-managers/team-presets/{team_id}/apply")
+    def apply_fund_manager_team_preset(
+        team_id: str,
+        req: ApplyTeamPresetRequest | None = None,
+    ) -> dict[str, Any]:
+        """Apply a curated team preset, replacing subordinate agents while keeping AI models."""
+        body = req or ApplyTeamPresetRequest()
+        try:
+            res = fm_engine.apply_team_preset(team_id, total_budget_cad=body.total_budget_cad)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        _broadcast_event({"type": "fund_managers_updated", "updated_at": utc_now().isoformat()})
+        return res
+
     @app.get("/api/fund-managers/presets")
     def list_fund_manager_presets() -> dict[str, Any]:
         """Return curated TFSA Fund Manager presets for one-click hiring."""
@@ -710,6 +747,21 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         _broadcast_event({"type": "fund_managers_updated", "updated_at": utc_now().isoformat()})
         return agent.model_dump(mode="json")
+
+    @app.delete("/api/fund-managers/presets/{preset_id}")
+    def delete_discovered_preset_route(preset_id: str) -> dict[str, Any]:
+        """Delete a Chief-discovered preset from the recommended library."""
+        if not fm_engine.delete_discovered_preset(preset_id):
+            raise HTTPException(status_code=404, detail=f"Discovered preset not found: {preset_id}")
+        _broadcast_event({"type": "fund_managers_updated", "updated_at": utc_now().isoformat()})
+        return {"deleted": True, "preset_id": preset_id}
+
+    @app.post("/api/fund-managers/chief/talent-review")
+    def run_chief_talent_review() -> dict[str, Any]:
+        """Trigger Chief CIO performance evaluation, underperformer firing, and preset discovery now."""
+        res = fm_engine.run_talent_review(force=True)
+        _broadcast_event({"type": "fund_managers_updated", "updated_at": utc_now().isoformat()})
+        return res
 
     @app.put("/api/fund-managers/chief")
     def update_chief_config(req: ChiefAgentConfig) -> dict[str, Any]:

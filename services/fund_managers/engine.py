@@ -193,6 +193,272 @@ PRESET_MANAGER_CATALOG: list[dict[str, Any]] = [
     },
 ]
 
+_DISCOVERED_PRESETS_KEY = "fm_discovered_presets"
+
+_DISCOVERY_ARCHETYPES: list[dict[str, Any]] = [
+    {
+        "base_id": "tfsa_swing_shield",
+        "name": "변동성 방패·국채현금 매니저",
+        "tagline": "급락·고변동 국면에서 CASH.TO와 초우량 배당주로 원금을 수성",
+        "personality": "DEFENSIVE_HEDGE",
+        "budget_currency": "CAD",
+        "allocated_budget": 2500.0,
+        "max_drawdown_pct": 6.0,
+        "max_single_trade_pct": 40.0,
+        "min_recommendation_score": 56.0,
+        "allowed_asset_types": ["ETF", "FUND"],
+        "allowed_currencies": ["CAD"],
+        "custom_instructions": "VIX 급등 및 DEFENSIVE/CRASH 국면에서 CASH.TO 대피 우선",
+        "regimes": ["CRASH", "DEFENSIVE"],
+    },
+    {
+        "base_id": "cdr_hedged_giant",
+        "name": "CAD 헤지·미국빅테크 CDR 매니저",
+        "tagline": "환전수수료 1.5% 없이 TSX/Cboe Canada 상장 미국 빅테크 성장주 공략",
+        "personality": "CAD_TFSA_OPTIMIZER",
+        "budget_currency": "CAD",
+        "allocated_budget": 2500.0,
+        "max_drawdown_pct": 12.0,
+        "max_single_trade_pct": 35.0,
+        "min_recommendation_score": 60.0,
+        "allowed_asset_types": ["ETF", "STOCK"],
+        "allowed_currencies": ["CAD"],
+        "custom_instructions": "VFV.TO, CAD CDR 티커 중심으로 환전 비용 없이 북미 대형주 모멘텀 추종",
+        "regimes": ["BREAKOUT", "NEUTRAL"],
+    },
+    {
+        "base_id": "tfsa_aristocrat_comp",
+        "name": "캐나다 배당귀족 복리 매니저",
+        "tagline": "연 4%+ 캐나다 은행·에너지·인프라 배당으로 비과세 월현금흐름 복리화",
+        "personality": "INCOME_DIVIDEND",
+        "budget_currency": "CAD",
+        "allocated_budget": 2500.0,
+        "max_drawdown_pct": 9.0,
+        "max_single_trade_pct": 35.0,
+        "min_recommendation_score": 59.0,
+        "allowed_asset_types": ["ETF", "STOCK"],
+        "allowed_currencies": ["CAD"],
+        "custom_instructions": "ZEB.TO, XEI.TO, RY.TO 중심의 장기 배당 재투자 전략",
+        "regimes": ["NEUTRAL", "DEFENSIVE", "OVERHEAT"],
+    },
+    {
+        "base_id": "alpha_breakout_rider",
+        "name": "알파 돌파·트레일링 매니저",
+        "tagline": "상승 돌파 초입에 분할 진입해 트레일링 스탑으로 추세 수익 극대화",
+        "personality": "MOMENTUM_TREND",
+        "budget_currency": "CAD",
+        "allocated_budget": 2000.0,
+        "max_drawdown_pct": 13.0,
+        "max_single_trade_pct": 35.0,
+        "min_recommendation_score": 62.0,
+        "allowed_asset_types": ["ETF", "STOCK"],
+        "allowed_currencies": ["CAD", "USD"],
+        "custom_instructions": "BREAKOUT 장세에서 조기 익절을 자제하고 고점 대비 트레일링 스탑 적용",
+        "regimes": ["BREAKOUT"],
+    },
+    {
+        "base_id": "overheat_mean_reversion",
+        "name": "과열 차익·저평가 순환 매니저",
+        "tagline": "단기 과열(OVERHEAT) 국면에서 펀더멘털 대비 저평가 섹터로 순환 매수",
+        "personality": "VALUE_CONTRARIAN",
+        "budget_currency": "CAD",
+        "allocated_budget": 2000.0,
+        "max_drawdown_pct": 10.0,
+        "max_single_trade_pct": 30.0,
+        "min_recommendation_score": 61.0,
+        "allowed_asset_types": ["ETF", "STOCK"],
+        "allowed_currencies": ["CAD", "USD"],
+        "custom_instructions": "고밸류 과열주 추격 매수 금지, 저PER 우량 가치주 분할 적립",
+        "regimes": ["OVERHEAT", "NEUTRAL"],
+    },
+    {
+        "base_id": "core_barbell_architect",
+        "name": "코어 바벨·위험조정 매니저",
+        "tagline": "초저비용 인덱스(70%) + 현금성/배당 방어(30%) 바벨 포트폴리오",
+        "personality": "BALANCED",
+        "budget_currency": "CAD",
+        "allocated_budget": 3000.0,
+        "max_drawdown_pct": 9.0,
+        "max_single_trade_pct": 35.0,
+        "min_recommendation_score": 60.0,
+        "allowed_asset_types": ["ETF", "FUND"],
+        "allowed_currencies": ["CAD"],
+        "custom_instructions": "XEQT.TO, VFV.TO 코어에 CASH.TO, ZEB.TO로 변동성 억제",
+        "regimes": ["NEUTRAL", "BREAKOUT", "DEFENSIVE", "OVERHEAT", "CRASH"],
+    },
+]
+
+
+TEAM_PRESET_CATALOG: list[dict[str, Any]] = [
+    {
+        "team_id": "capital_shield",
+        "name": "원금보장 안정형 팀",
+        "subtitle": "초보수 원금 보존 & 하락장 자동 방어",
+        "risk_profile": "LOW",
+        "description": (
+            "안전자산 코어·캐나다 배당·디펜시브 헷지 3인 체제 + 대장 CIO 엄격(STRICT) 통제. "
+            "원금 보장이 최우선이며 급락 시 자동 현금화 및 최소 드로우다운 한도를 적용합니다."
+        ),
+        "members": [
+            {"preset_id": "core_conservative", "weight": 0.45},
+            {"preset_id": "ca_dividend", "weight": 0.30},
+            {"preset_id": "defensive_hedge", "weight": 0.25},
+        ],
+        "chief_overrides": {
+            "strictness": ChiefStrictness.STRICT,
+            "global_max_drawdown_pct": 5.0,
+            "ai_conviction_gate_enabled": True,
+            "ai_min_conviction": 72.0,
+            "auto_suspend_enabled": True,
+            "fire_return_threshold_pct": -3.5,
+        },
+        "desk_overrides": {
+            "firm_max_single_symbol_pct": 22.0,
+            "firm_max_factor_pct": 38.0,
+            "firm_max_volatility_pct": 18.0,
+            "crash_buy_freeze_threshold": 48.0,
+            "crash_liquidation_threshold": 62.0,
+            "trailing_stop_pct": 4.0,
+            "max_firm_trades_per_day": 2,
+            "min_holding_days": 21,
+        },
+    },
+    {
+        "team_id": "balanced_core",
+        "name": "밸런스형 팀",
+        "subtitle": "원금 방어선 유지 + 글로벌 분산 성장",
+        "risk_profile": "MEDIUM",
+        "description": (
+            "전천후 코어·캐나다 배당·글로벌 올웨더·가치 역발상 4인 균형 체제. "
+            "원금을 크게 잃지 않는 선에서 배당과 인덱스 성장 수익을 안정적으로 누적합니다."
+        ),
+        "members": [
+            {"preset_id": "core_conservative", "weight": 0.30},
+            {"preset_id": "ca_dividend", "weight": 0.25},
+            {"preset_id": "global_all_weather", "weight": 0.25},
+            {"preset_id": "value_contrarian", "weight": 0.20},
+        ],
+        "chief_overrides": {
+            "strictness": ChiefStrictness.BALANCED,
+            "global_max_drawdown_pct": 9.0,
+            "ai_conviction_gate_enabled": True,
+            "ai_min_conviction": 65.0,
+            "auto_suspend_enabled": True,
+            "fire_return_threshold_pct": -6.0,
+        },
+        "desk_overrides": {
+            "firm_max_single_symbol_pct": 30.0,
+            "firm_max_factor_pct": 50.0,
+            "firm_max_volatility_pct": 26.0,
+            "crash_buy_freeze_threshold": 60.0,
+            "crash_liquidation_threshold": 75.0,
+            "trailing_stop_pct": 7.0,
+            "max_firm_trades_per_day": 4,
+            "min_holding_days": 14,
+        },
+    },
+    {
+        "team_id": "high_alpha_growth",
+        "name": "고수익 추구형 팀",
+        "subtitle": "원금 변동성 각오 · AI/모멘텀 집중 알파",
+        "risk_profile": "HIGH",
+        "description": (
+            "북미 공격 성장·모멘텀 추세·역발상 가치 3인 공격 편대 + 대장 유연(FLEXIBLE) 승인. "
+            "높은 변동성과 원금 손실 가능성을 감수하고 최대 초과수익(Alpha)을 추구합니다."
+        ),
+        "members": [
+            {"preset_id": "na_growth", "weight": 0.45},
+            {"preset_id": "momentum_trend", "weight": 0.35},
+            {"preset_id": "value_contrarian", "weight": 0.20},
+        ],
+        "chief_overrides": {
+            "strictness": ChiefStrictness.FLEXIBLE,
+            "global_max_drawdown_pct": 22.0,
+            "ai_conviction_gate_enabled": True,
+            "ai_min_conviction": 55.0,
+            "auto_suspend_enabled": True,
+            "fire_return_threshold_pct": -12.0,
+        },
+        "desk_overrides": {
+            "firm_max_single_symbol_pct": 45.0,
+            "firm_max_factor_pct": 70.0,
+            "firm_max_volatility_pct": 45.0,
+            "crash_buy_freeze_threshold": 78.0,
+            "crash_liquidation_threshold": 88.0,
+            "trailing_stop_pct": 14.0,
+            "max_firm_trades_per_day": 8,
+            "min_holding_days": 7,
+        },
+    },
+    {
+        "team_id": "tfsa_tax_free_income",
+        "name": "TFSA 비과세 배당·절세 팀",
+        "subtitle": "미국 원천징수 15% 회피 & 캐나다 현금흐름 극대화",
+        "risk_profile": "LOW_MED",
+        "description": (
+            "TFSA 절세 최적화·캐나다 고배당·안정 코어 3인 구성. "
+            "CAD 상장 ETF와 CDR을 우선 편입해 비과세 복리 및 월배당 현금흐름을 극대화합니다."
+        ),
+        "members": [
+            {"preset_id": "cad_tfsa_optimizer", "weight": 0.40},
+            {"preset_id": "ca_dividend", "weight": 0.40},
+            {"preset_id": "core_conservative", "weight": 0.20},
+        ],
+        "chief_overrides": {
+            "strictness": ChiefStrictness.BALANCED,
+            "global_max_drawdown_pct": 7.5,
+            "ai_conviction_gate_enabled": True,
+            "ai_min_conviction": 66.0,
+            "auto_suspend_enabled": True,
+            "fire_return_threshold_pct": -5.0,
+        },
+        "desk_overrides": {
+            "firm_max_single_symbol_pct": 28.0,
+            "firm_max_factor_pct": 45.0,
+            "firm_max_volatility_pct": 22.0,
+            "crash_buy_freeze_threshold": 55.0,
+            "crash_liquidation_threshold": 70.0,
+            "trailing_stop_pct": 6.0,
+            "max_firm_trades_per_day": 3,
+            "min_holding_days": 21,
+        },
+    },
+    {
+        "team_id": "all_weather_barbell",
+        "name": "사계절 바벨·전천후 팀",
+        "subtitle": "초보수 헷지 + 고성장 바벨(Barbell) 분산",
+        "risk_profile": "MEDIUM",
+        "description": (
+            "안전자산 헷지와 초성장·모멘텀을 양극단으로 배치하고 글로벌 올웨더가 중심을 잡는 4인 바벨 전략 팀. "
+            "어떤 시장 국면에서도 생존과 수익 기회를 동시에 추구합니다."
+        ),
+        "members": [
+            {"preset_id": "defensive_hedge", "weight": 0.25},
+            {"preset_id": "global_all_weather", "weight": 0.30},
+            {"preset_id": "na_growth", "weight": 0.25},
+            {"preset_id": "momentum_trend", "weight": 0.20},
+        ],
+        "chief_overrides": {
+            "strictness": ChiefStrictness.BALANCED,
+            "global_max_drawdown_pct": 11.0,
+            "ai_conviction_gate_enabled": True,
+            "ai_min_conviction": 64.0,
+            "auto_suspend_enabled": True,
+            "fire_return_threshold_pct": -8.0,
+        },
+        "desk_overrides": {
+            "firm_max_single_symbol_pct": 32.0,
+            "firm_max_factor_pct": 52.0,
+            "firm_max_volatility_pct": 30.0,
+            "crash_buy_freeze_threshold": 62.0,
+            "crash_liquidation_threshold": 78.0,
+            "trailing_stop_pct": 8.5,
+            "max_firm_trades_per_day": 5,
+            "min_holding_days": 14,
+        },
+    },
+]
+
 
 class FundManagerEngine:
     """Coordinates Chief CIO supervision, subordinate consultations, and budget execution."""
@@ -210,10 +476,12 @@ class FundManagerEngine:
     @staticmethod
     def _build_agent_from_preset(preset: dict[str, Any]) -> FundManagerAgent:
         budget = float(preset["allocated_budget"])
+        pers = preset["personality"]
+        b_cur = preset["budget_currency"]
         return FundManagerAgent(
             name=str(preset["name"]),
-            personality=preset["personality"],
-            budget_currency=preset["budget_currency"],
+            personality=pers if isinstance(pers, AgentPersonality) else AgentPersonality(str(pers)),
+            budget_currency=b_cur if isinstance(b_cur, Currency) else Currency(str(b_cur)),
             allocated_budget=budget,
             cash_balance=budget,
             total_value=budget,
@@ -221,11 +489,39 @@ class FundManagerEngine:
             max_drawdown_pct=float(preset["max_drawdown_pct"]),
             max_single_trade_pct=float(preset["max_single_trade_pct"]),
             min_recommendation_score=float(preset["min_recommendation_score"]),
-            allowed_asset_types=list(preset["allowed_asset_types"]),
-            allowed_currencies=list(preset["allowed_currencies"]),
+            allowed_asset_types=[
+                a if isinstance(a, AssetType) else AssetType(str(a))
+                for a in preset["allowed_asset_types"]
+            ],
+            allowed_currencies=[
+                c if isinstance(c, Currency) else Currency(str(c))
+                for c in preset["allowed_currencies"]
+            ],
             execution_policy=AgentExecutionPolicy.PAPER_AUTONOMOUS,
             custom_instructions=str(preset["custom_instructions"]),
         )
+
+    def _list_discovered_presets(self) -> list[dict[str, Any]]:
+        raw = self.repo.get_runtime_setting(_DISCOVERED_PRESETS_KEY)
+        if not raw:
+            return []
+        try:
+            items = json.loads(raw)
+            return [x for x in items if isinstance(x, dict) and x.get("preset_id")]
+        except Exception:
+            return []
+
+    def _save_discovered_presets(self, items: list[dict[str, Any]]) -> None:
+        self.repo.set_runtime_setting(_DISCOVERED_PRESETS_KEY, json.dumps(items[:12], ensure_ascii=False))
+
+    def delete_discovered_preset(self, preset_id: str) -> bool:
+        """Delete a Chief-discovered preset from the recommended preset library."""
+        cur = self._list_discovered_presets()
+        kept = [p for p in cur if p.get("preset_id") != preset_id]
+        if len(kept) == len(cur):
+            return False
+        self._save_discovered_presets(kept)
+        return True
 
     def ensure_default_team(self) -> list[FundManagerAgent]:
         """Seed 3 starter subordinate agents when none exist yet."""
@@ -238,28 +534,35 @@ class FundManagerEngine:
                 self.repo.save_agent(self._build_agent_from_preset(preset))
         return self.repo.list_agents()
 
+    def _all_presets(self) -> list[dict[str, Any]]:
+        return list(PRESET_MANAGER_CATALOG) + self._list_discovered_presets()
+
     def list_presets(self) -> list[dict[str, Any]]:
-        """Return preset manager catalog annotated with whether each preset is already in the team."""
+        """Return built-in and Chief-discovered presets annotated with team membership."""
         existing_names = {a.name for a in self.repo.list_agents()}
         items: list[dict[str, Any]] = []
-        for p in PRESET_MANAGER_CATALOG:
+        for p in self._all_presets():
+            pers = p["personality"].value if hasattr(p["personality"], "value") else str(p["personality"])
+            b_cur = p["budget_currency"].value if hasattr(p["budget_currency"], "value") else str(p["budget_currency"])
             items.append(
                 {
                     "preset_id": p["preset_id"],
                     "name": p["name"],
                     "tagline": p["tagline"],
-                    "personality": p["personality"].value,
-                    "budget_currency": p["budget_currency"].value,
+                    "personality": pers,
+                    "budget_currency": b_cur,
                     "allocated_budget": p["allocated_budget"],
                     "max_drawdown_pct": p["max_drawdown_pct"],
                     "already_added": p["name"] in existing_names,
+                    "discovered_by_chief": bool(p.get("discovered_by_chief", False)),
+                    "discovery_rationale": str(p.get("discovery_rationale", "")),
                 }
             )
         return items
 
     def add_preset_agent(self, preset_id: str) -> FundManagerAgent:
-        """Instantiate and save a subordinate fund manager from a preset id."""
-        preset = next((p for p in PRESET_MANAGER_CATALOG if p["preset_id"] == preset_id), None)
+        """Instantiate and save a subordinate fund manager from any built-in or discovered preset."""
+        preset = next((p for p in self._all_presets() if p["preset_id"] == preset_id), None)
         if preset is None:
             raise KeyError(f"Unknown preset_id: {preset_id}")
         agent = self._build_agent_from_preset(preset)
@@ -269,7 +572,7 @@ class FundManagerEngine:
         """Add all preset managers that are not yet present in the team."""
         existing_names = {a.name for a in self.repo.list_agents()}
         added: list[FundManagerAgent] = []
-        for preset in PRESET_MANAGER_CATALOG:
+        for preset in self._all_presets():
             if preset["name"] not in existing_names:
                 added.append(self.repo.save_agent(self._build_agent_from_preset(preset)))
         return added
@@ -1476,6 +1779,298 @@ class FundManagerEngine:
             "supervision_events": [e.model_dump(mode="json") for e in sup_events],
         }
 
+    def discover_new_preset(
+        self,
+        chief: ChiefAgentConfig,
+        overview: MarketOverview,
+    ) -> dict[str, Any] | None:
+        """Discover and add a new regime/performance-tailored preset to the library."""
+        existing_presets = self._all_presets()
+        existing_names = {str(p["name"]) for p in existing_presets}
+        phase = overview.cycle_signal.phase.value
+        candidate: dict[str, Any] | None = None
+
+        # 1. Try Chief CIO LLM preset discovery when configured
+        if chief.ai_provider != "deterministic" and chief.ai_model:
+            top_syms = ", ".join(r.symbol for r in self.orchestrator.repo.list_recommendations()[:5])
+            prompt = (
+                f"너는 자산운용사 총괄 CIO({chief.name})다. 현재 시장 국면은 {phase}(폭락위험 {overview.cycle_signal.crash_risk_score:.0f}, "
+                f"상승돌파 {overview.cycle_signal.surge_score:.0f}, 과열 {overview.cycle_signal.overheat_score:.0f})이고 상위 추천 종목은 [{top_syms}]이다. "
+                f"기존 프리셋({', '.join(list(existing_names)[:8])})과 겹치지 않는 새로운 캐나다 TFSA 펀드매니저 전략 프리셋 1개를 JSON으로만 제안하라: "
+                '{"name":"짧은 한국어 이름","tagline":"한줄 설명","personality":"CONSERVATIVE|BALANCED|AGGRESSIVE|INCOME_DIVIDEND|VALUE_CONTRARIAN|MOMENTUM_TREND|DEFENSIVE_HEDGE|CAD_TFSA_OPTIMIZER",'
+                '"budget_currency":"CAD|USD","allocated_budget":2000,"max_drawdown_pct":10,"custom_instructions":"전략 지시","discovery_rationale":"발굴 사유"}'
+            )
+            raw = self.model_registry.generate_text(chief.ai_provider, chief.ai_model, prompt, max_tokens=240)
+            if raw:
+                start, end = raw.find("{"), raw.rfind("}")
+                if start != -1 and end > start:
+                    try:
+                        obj = json.loads(raw[start : end + 1])
+                        name = str(obj.get("name", "")).strip()
+                        pers = str(obj.get("personality", "BALANCED")).strip().upper()
+                        cur = str(obj.get("budget_currency", "CAD")).strip().upper()
+                        valid_pers = {p.value for p in AgentPersonality}
+                        if name and name not in existing_names and pers in valid_pers and cur in {"CAD", "USD"}:
+                            candidate = {
+                                "preset_id": f"cio_{utc_now().strftime('%Y%m%d%H%M%S')}_{len(existing_presets)}",
+                                "name": name,
+                                "tagline": str(obj.get("tagline", "")) or f"CIO AI({chief.ai_model}) 발굴 {phase} 맞춤 전략",
+                                "personality": pers,
+                                "budget_currency": cur,
+                                "allocated_budget": max(500.0, min(10000.0, float(obj.get("allocated_budget", 2000.0)))),
+                                "max_drawdown_pct": max(4.0, min(25.0, float(obj.get("max_drawdown_pct", 10.0)))),
+                                "max_single_trade_pct": 35.0,
+                                "min_recommendation_score": 60.0,
+                                "allowed_asset_types": ["ETF", "STOCK"],
+                                "allowed_currencies": [cur] if cur == "CAD" else ["USD", "CAD"],
+                                "custom_instructions": str(obj.get("custom_instructions", "")) or f"{phase} 국면 최적화 운용",
+                                "discovered_by_chief": True,
+                                "discovery_rationale": str(obj.get("discovery_rationale", "")) or f"CIO AI({chief.ai_model})가 {phase} 장세 분석 후 발굴",
+                                "discovered_at": utc_now().isoformat(),
+                            }
+                    except Exception:
+                        candidate = None
+
+        # 2. Deterministic archetype fallback matching current market cycle phase
+        if candidate is None:
+            ranked = sorted(
+                _DISCOVERY_ARCHETYPES,
+                key=lambda a: (0 if phase in a.get("regimes", []) else 1),
+            )
+            chosen = next((a for a in ranked if a["name"] not in existing_names), None)
+            if chosen is not None:
+                candidate = {
+                    "preset_id": f"cio_{chosen['base_id']}",
+                    "name": chosen["name"],
+                    "tagline": chosen["tagline"],
+                    "personality": chosen["personality"],
+                    "budget_currency": chosen["budget_currency"],
+                    "allocated_budget": chosen["allocated_budget"],
+                    "max_drawdown_pct": chosen["max_drawdown_pct"],
+                    "max_single_trade_pct": chosen["max_single_trade_pct"],
+                    "min_recommendation_score": chosen["min_recommendation_score"],
+                    "allowed_asset_types": list(chosen["allowed_asset_types"]),
+                    "allowed_currencies": list(chosen["allowed_currencies"]),
+                    "custom_instructions": chosen["custom_instructions"],
+                    "discovered_by_chief": True,
+                    "discovery_rationale": f"정기 평가 시 시장 국면({phase}) 대응을 위해 CIO가 자동 발굴",
+                    "discovered_at": utc_now().isoformat(),
+                }
+
+        if candidate is None:
+            return None
+
+        discovered = self._list_discovered_presets()
+        discovered.insert(0, candidate)
+        self._save_discovered_presets(discovered)
+
+        evt = ChiefSupervisionEvent(
+            agent_id=candidate["preset_id"],
+            agent_name=candidate["name"],
+            event_type="DISCOVERED_NEW_PRESET",
+            reason=f"{candidate['discovery_rationale']} ({candidate['tagline']})",
+        )
+        self.repo.save_supervision_event(evt)
+        self.repo.append_audit_log(
+            AuditLogEntry(
+                event_type="CHIEF_DISCOVERED_PRESET",
+                symbol=candidate["personality"],
+                summary=f"대장 CIO 신규 추천 프리셋 발굴: '{candidate['name']}' — {candidate['discovery_rationale']}",
+            )
+        )
+        return candidate
+
+    def run_talent_review(self, force: bool = False) -> dict[str, Any]:
+        """Chief CIO periodically evaluates PM performance, fires severe underperformers, and discovers new presets."""
+        chief = self.repo.get_chief_config()
+        ps = self.repo.get_portfolio_settings()
+        now = utc_now()
+
+        if not force:
+            if not chief.talent_review_enabled or ps.emergency_stop:
+                return {"ran": False, "reason": "talent_review_disabled_or_emergency"}
+            if chief.last_talent_review_at is not None:
+                elapsed = now.replace(tzinfo=None) - chief.last_talent_review_at.replace(tzinfo=None)
+                if elapsed < timedelta(hours=chief.talent_review_interval_hours):
+                    return {"ran": False, "reason": "interval_not_elapsed"}
+
+        overview, _ = self.orchestrator.ensure_seeded_intelligence()
+        usd_cad = overview.usd_cad_rate
+        agents = self.repo.list_agents()
+        for ag in agents:
+            self.mark_to_market(ag, usd_cad)
+            self.repo.save_agent(ag)
+
+        now_naive = now.replace(tzinfo=None)
+        active_or_suspended = [a for a in agents if a.status in {AgentStatus.ACTIVE, AgentStatus.SUSPENDED_BY_CHIEF}]
+        active_count = sum(1 for a in agents if a.status == AgentStatus.ACTIVE)
+
+        fire_candidates: list[FundManagerAgent] = []
+        for ag in active_or_suspended:
+            age_days = max(0, (now_naive - ag.created_at.replace(tzinfo=None)).days)
+            if age_days < chief.fire_min_age_days:
+                continue
+            poor_return = ag.return_pct <= chief.fire_return_threshold_pct
+            suspended_loser = ag.status == AgentStatus.SUSPENDED_BY_CHIEF and ag.return_pct < 0.0
+            if poor_return or suspended_loser:
+                fire_candidates.append(ag)
+
+        fire_candidates.sort(key=lambda a: a.return_pct)
+        fired_agents: list[dict[str, Any]] = []
+        for ag in fire_candidates:
+            if ag.status == AgentStatus.ACTIVE and active_count <= chief.min_active_agents:
+                continue
+            self.repo.delete_agent(ag.agent_id)
+            if ag.status == AgentStatus.ACTIVE:
+                active_count -= 1
+            reason = (
+                f"수익률 {ag.return_pct:+.2f}% (해고 기준 {chief.fire_return_threshold_pct:+.1f}%, "
+                f"낙폭 {ag.drawdown_pct:.1f}%) 부진으로 정기 평가 해고"
+            )
+            self.repo.save_supervision_event(
+                ChiefSupervisionEvent(
+                    agent_id=ag.agent_id,
+                    agent_name=ag.name,
+                    event_type="FIRED_UNDERPERFORMER",
+                    reason=reason,
+                )
+            )
+            self.repo.append_audit_log(
+                AuditLogEntry(
+                    event_type="CHIEF_FIRED_AGENT",
+                    summary=f"대장 CIO 인사평가 해고: {ag.name} — {reason}",
+                )
+            )
+            fired_agents.append({"agent_id": ag.agent_id, "name": ag.name, "return_pct": ag.return_pct})
+
+        discovered_preset = self.discover_new_preset(chief, overview) if chief.auto_discover_presets else None
+        chief.last_talent_review_at = now
+        self.repo.save_chief_config(chief)
+        return {
+            "ran": True,
+            "evaluated_count": len(agents),
+            "fired_count": len(fired_agents),
+            "fired_agents": fired_agents,
+            "discovered_preset": discovered_preset,
+            "reviewed_at": now.isoformat(),
+        }
+
+    def list_team_presets(self) -> list[dict[str, Any]]:
+        """Return curated multi-manager team presets enriched with member metadata."""
+        preset_map = {str(p["preset_id"]): p for p in self._all_presets()}
+        existing_names = {a.name for a in self.repo.list_agents()}
+        teams: list[dict[str, Any]] = []
+        for team in TEAM_PRESET_CATALOG:
+            members_info: list[dict[str, Any]] = []
+            member_names: set[str] = set()
+            for m in team["members"]:
+                p = preset_map.get(m["preset_id"])
+                if not p:
+                    continue
+                member_names.add(str(p["name"]))
+                members_info.append(
+                    {
+                        "preset_id": m["preset_id"],
+                        "name": p["name"],
+                        "personality": p["personality"],
+                        "budget_currency": p["budget_currency"],
+                        "weight_pct": round(float(m["weight"]) * 100.0, 1),
+                    }
+                )
+            teams.append(
+                {
+                    "team_id": team["team_id"],
+                    "name": team["name"],
+                    "subtitle": team["subtitle"],
+                    "risk_profile": team["risk_profile"],
+                    "description": team["description"],
+                    "members": members_info,
+                    "chief_overrides": dict(team["chief_overrides"]),
+                    "desk_overrides": dict(team["desk_overrides"]),
+                    "is_active_team": bool(member_names) and member_names == existing_names,
+                }
+            )
+        return teams
+
+    def apply_team_preset(self, team_id: str, total_budget_cad: float = 10000.0) -> dict[str, Any]:
+        """Replace active subordinate roster & risk controls with a curated team preset."""
+        team = next((t for t in TEAM_PRESET_CATALOG if t["team_id"] == team_id), None)
+        if team is None:
+            raise KeyError(f"Unknown team preset: {team_id}")
+
+        budget_cad = max(500.0, float(total_budget_cad or 10000.0))
+        preset_map = {str(p["preset_id"]): p for p in self._all_presets()}
+        existing_agents = self.repo.list_agents()
+        preserved_sub_ai: tuple[str, str] = ("deterministic", "")
+        for existing in existing_agents:
+            if existing.ai_provider and existing.ai_provider != "deterministic":
+                preserved_sub_ai = (existing.ai_provider, existing.ai_model)
+                break
+
+        for existing in existing_agents:
+            self.repo.delete_agent(existing.agent_id)
+
+        usd_cad = self.orchestrator.market_provider.get_usd_cad_rate()
+        created_agents: list[FundManagerAgent] = []
+        for member in team["members"]:
+            preset = preset_map.get(member["preset_id"])
+            if preset is None:
+                continue
+            agent = self._build_agent_from_preset(preset)
+            slice_cad = round(budget_cad * float(member["weight"]), 2)
+            scaled_budget = (
+                round(slice_cad / max(usd_cad, 0.01), 2)
+                if agent.budget_currency == Currency.USD
+                else slice_cad
+            )
+            scaled_budget = max(100.0, scaled_budget)
+            agent.allocated_budget = scaled_budget
+            agent.cash_balance = scaled_budget
+            agent.total_value = scaled_budget
+            agent.peak_value = scaled_budget
+            if preserved_sub_ai[0] != "deterministic":
+                agent.ai_provider, agent.ai_model = preserved_sub_ai
+            created_agents.append(self.repo.save_agent(agent))
+
+        chief = self.repo.get_chief_config()
+        chief = chief.model_copy(update=dict(team["chief_overrides"]))
+        self.repo.save_chief_config(chief)
+
+        desk = self.repo.get_desk_config()
+        desk = desk.model_copy(update=dict(team["desk_overrides"]))
+        self.repo.save_desk_config(desk)
+
+        reason = (
+            f"팀 프리셋 '{team['name']}' 적용 (총 예산 ${budget_cad:,.0f} CAD · "
+            f"부하 {len(created_agents)}명 · 대장 {chief.strictness.value} / 전역MDD {chief.global_max_drawdown_pct}%)"
+        )
+        self.repo.save_supervision_event(
+            ChiefSupervisionEvent(
+                agent_id=team_id,
+                agent_name=team["name"],
+                event_type="TEAM_PRESET_APPLIED",
+                reason=reason,
+                metrics={"total_budget_cad": budget_cad, "agent_count": len(created_agents)},
+            )
+        )
+        self.repo.append_audit_log(
+            AuditLogEntry(
+                event_type="TEAM_PRESET_APPLIED",
+                summary=reason,
+            )
+        )
+        return {
+            "team": {
+                "team_id": team["team_id"],
+                "name": team["name"],
+                "risk_profile": team["risk_profile"],
+            },
+            "total_budget_cad": budget_cad,
+            "agents": [a.model_dump(mode="json") for a in created_agents],
+            "chief": chief.model_dump(mode="json"),
+            "desk": desk.model_dump(mode="json"),
+        }
+
     def get_state(self) -> dict[str, Any]:
         """Return full hierarchical Fund Manager Mode snapshot."""
         self.supervise_all_agents()
@@ -1492,4 +2087,5 @@ class FundManagerEngine:
             ],
             "personalities": PERSONALITY_CATALOG,
             "presets": self.list_presets(),
+            "team_presets": self.list_team_presets(),
         }

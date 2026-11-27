@@ -479,6 +479,167 @@ class FundManagerTests(unittest.TestCase):
             self.assertEqual(clr.status_code, 200)
             self.assertFalse(clr.json()["credentials"]["gemini_api_key_set"])
 
+    def test_chief_periodic_talent_review_fires_underperformer_and_discovers_preset(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            cfg = Settings(MAPLE_HOME=home, MAPLE_DRY_RUN=True, MAPLE_LIVE_MARKET_DATA=False)
+            repo = InvestmentRepository(db_path=home / "talent.db", settings=cfg)
+            app = create_app(settings=cfg, repo=repo)
+            client = TestClient(app)
+
+            # Seed 2 healthy active PMs + 1 aged underperforming PM (-8.5%, 14 days old)
+            for idx in range(2):
+                repo.save_agent(
+                    FundManagerAgent(
+                        name=f"우수 PM {idx + 1}",
+                        personality=AgentPersonality.BALANCED,
+                        budget_currency=Currency.CAD,
+                        allocated_budget=3000.0,
+                        cash_balance=3150.0,
+                        total_value=3150.0,
+                        peak_value=3150.0,
+                        return_pct=5.0,
+                    )
+                )
+            loser = FundManagerAgent(
+                name="부진 PM",
+                personality=AgentPersonality.AGGRESSIVE,
+                budget_currency=Currency.CAD,
+                allocated_budget=2000.0,
+                cash_balance=1830.0,
+                total_value=1830.0,
+                peak_value=2000.0,
+                return_pct=-8.5,
+                created_at=utc_now() - timedelta(days=14),
+            )
+            repo.save_agent(loser)
+            repo.save_chief_config(
+                ChiefAgentConfig(
+                    talent_review_enabled=True,
+                    talent_review_interval_hours=24,
+                    fire_return_threshold_pct=-5.0,
+                    fire_min_age_days=7,
+                    min_active_agents=2,
+                    auto_discover_presets=True,
+                )
+            )
+
+            # Run talent review -> fires '부진 PM', preserves 2 healthy PMs, discovers new preset
+            rev_res = client.post("/api/fund-managers/chief/talent-review")
+            self.assertEqual(rev_res.status_code, 200)
+            rev = rev_res.json()
+            self.assertTrue(rev["ran"])
+            self.assertEqual(rev["fired_count"], 1)
+            self.assertEqual(rev["fired_agents"][0]["name"], "부진 PM")
+            self.assertIsNone(repo.get_agent(loser.agent_id))
+            self.assertEqual(len(repo.list_agents()), 2)
+            self.assertIsNotNone(rev["discovered_preset"])
+            disc_id = rev["discovered_preset"]["preset_id"]
+
+            # Discovered preset appears in preset catalog, can be hired and deleted
+            presets = client.get("/api/fund-managers/presets").json()["presets"]
+            disc_entry = next(p for p in presets if p["preset_id"] == disc_id)
+            self.assertTrue(disc_entry["discovered_by_chief"])
+
+            hired = client.post(f"/api/fund-managers/presets/{disc_id}/add")
+            self.assertEqual(hired.status_code, 200)
+            self.assertEqual(len(repo.list_agents()), 3)
+
+            del_p = client.delete(f"/api/fund-managers/presets/{disc_id}")
+            self.assertEqual(del_p.status_code, 200)
+
+            # Non-forced review immediately afterward skips because interval has not elapsed
+            from services.api.orchestrator import InvestmentOrchestrator
+            from services.fund_managers.engine import FundManagerEngine
+            eng = FundManagerEngine(repo=repo, orchestrator=InvestmentOrchestrator(repo=repo, settings=cfg))
+            self.assertFalse(eng.run_talent_review(force=False)["ran"])
+
+    def test_team_presets_apply_and_preserve_ai_models(self) -> None:
+        """Applying a team preset scales budgets, updates Chief/Desk risk, and keeps AI models."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            repo = InvestmentRepository(Path(tmpdir) / "team_presets.db")
+            cfg = Settings(db_path=Path(tmpdir) / "team_presets.db")
+            app = create_app(settings=cfg, repo=repo)
+            client = TestClient(app)
+
+            # Configure custom AI models for Chief, Desk Analyst, and an existing subordinate agent
+            chief_resp = client.get("/api/fund-managers").json()["chief"]
+            chief_resp["ai_provider"] = "gemini"
+            chief_resp["ai_model"] = "neon-medium"
+            client.put("/api/fund-managers/chief", json=chief_resp)
+
+            desk_resp = client.get("/api/fund-managers").json()["desk"]
+            desk_resp["research_analyst"]["ai_provider"] = "gemini"
+            desk_resp["research_analyst"]["ai_model"] = "neon-medium"
+            client.put("/api/fund-managers/desk", json=desk_resp)
+
+            client.post(
+                "/api/fund-managers/agents",
+                json={
+                    "name": "Existing AI PM",
+                    "personality": "BALANCED",
+                    "ai_provider": "gemini",
+                    "ai_model": "hydrogen-high",
+                    "budget_currency": "CAD",
+                    "allocated_budget": 3000.0,
+                },
+            )
+
+            # List team presets and confirm all 5 curated teams exist
+            list_res = client.get("/api/fund-managers/team-presets")
+            self.assertEqual(list_res.status_code, 200)
+            teams = list_res.json()["team_presets"]
+            self.assertGreaterEqual(len(teams), 5)
+            team_ids = {t["team_id"] for t in teams}
+            self.assertTrue(
+                {
+                    "capital_shield",
+                    "balanced_core",
+                    "high_alpha_growth",
+                    "tfsa_tax_free_income",
+                    "all_weather_barbell",
+                }.issubset(team_ids)
+            )
+
+            # Apply Capital Shield team with 20,000 CAD budget
+            apply_res = client.post(
+                "/api/fund-managers/team-presets/capital_shield/apply",
+                json={"total_budget_cad": 20000.0},
+            )
+            self.assertEqual(apply_res.status_code, 200)
+            payload = apply_res.json()
+            self.assertEqual(payload["team"]["team_id"], "capital_shield")
+            self.assertEqual(payload["chief"]["strictness"], "STRICT")
+            self.assertEqual(payload["chief"]["global_max_drawdown_pct"], 5.0)
+            self.assertEqual(payload["chief"]["ai_provider"], "gemini")
+            self.assertEqual(payload["chief"]["ai_model"], "neon-medium")
+            self.assertEqual(payload["desk"]["trailing_stop_pct"], 4.0)
+            self.assertEqual(payload["desk"]["research_analyst"]["ai_provider"], "gemini")
+            self.assertEqual(payload["desk"]["research_analyst"]["ai_model"], "neon-medium")
+            self.assertEqual(len(payload["agents"]), 3)
+            self.assertTrue(all(a["ai_provider"] == "gemini" and a["ai_model"] == "hydrogen-high" for a in payload["agents"]))
+            self.assertAlmostEqual(sum(a["allocated_budget"] for a in payload["agents"]), 20000.0, delta=5.0)
+
+            # Apply High Alpha Growth team (includes USD manager -> converted at mock FX rate)
+            alpha_res = client.post(
+                "/api/fund-managers/team-presets/high_alpha_growth/apply",
+                json={"total_budget_cad": 10000.0},
+            )
+            self.assertEqual(alpha_res.status_code, 200)
+            alpha_payload = alpha_res.json()
+            self.assertEqual(alpha_payload["chief"]["strictness"], "FLEXIBLE")
+            self.assertEqual(alpha_payload["chief"]["global_max_drawdown_pct"], 22.0)
+            self.assertEqual(alpha_payload["desk"]["trailing_stop_pct"], 14.0)
+            self.assertEqual(len(alpha_payload["agents"]), 3)
+            self.assertTrue(all(a["ai_provider"] == "gemini" and a["ai_model"] == "hydrogen-high" for a in alpha_payload["agents"]))
+
+            # Unknown team preset returns 404
+            missing_res = client.post(
+                "/api/fund-managers/team-presets/does_not_exist/apply",
+                json={"total_budget_cad": 10000.0},
+            )
+            self.assertEqual(missing_res.status_code, 404)
+
 
 if __name__ == "__main__":
     unittest.main()

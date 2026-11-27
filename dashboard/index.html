@@ -376,8 +376,11 @@
 
         <div class="card" style="margin-bottom:14px;border-left:3px solid var(--maple);">
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
-            <strong style="font-size:14.5px;">대장 에이전트 (Chief CIO) — 총괄 감시 · 사전 승인 · 손실/이상행동 자동 중지</strong>
-            <button class="primary" onclick="saveChiefConfig()">대장 설정 저장</button>
+            <strong style="font-size:14.5px;">대장 에이전트 (Chief CIO) — 총괄 감시 · 사전 승인 · 정기 평가(해고/발굴)</strong>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button class="approve" onclick="runTalentReviewNow()">정기 평가 · 해고/프리셋 발굴 즉시 실행</button>
+              <button class="primary" onclick="saveChiefConfig()">대장 설정 저장</button>
+            </div>
           </div>
           <div class="form-grid">
             <div class="form-field"><label>대장 AI 제공자</label><select id="chiefProvider" onchange="populateModelOptions('chiefProvider', 'chiefModel')"></select></div>
@@ -390,13 +393,32 @@
             <div class="form-field"><label>백그라운드 자동 운용</label><select id="chiefAutoRun"><option value="false">수동/버튼 실행</option><option value="true">실시간 자동 실행</option></select></div>
             <div class="form-field"><label>AI 심사권 (Conviction Gate)</label><select id="chiefAiGateEnabled"><option value="true">활성 (AI가 승인/축소/반려)</option><option value="false">비활성 (코멘트만)</option></select></div>
             <div class="form-field"><label>AI 최소 승인 확신도 (%)</label><input id="chiefAiMinConviction" type="number" step="5" min="0" max="100" /></div>
+            <div class="form-field"><label>정기 인사평가 (해고/발굴)</label><select id="chiefTalentReviewEnabled"><option value="true">활성 (주기 자동 실행)</option><option value="false">비활성</option></select></div>
+            <div class="form-field"><label>평가 주기 (시간)</label><input id="chiefTalentIntervalHours" type="number" min="1" max="720" /></div>
+            <div class="form-field"><label>부진 PM 해고 수익률 (%)</label><input id="chiefFireThreshold" type="number" step="0.5" min="-50" max="0" /></div>
+            <div class="form-field"><label>해고 전 최소 운용일 (일)</label><input id="chiefFireMinAge" type="number" min="0" max="365" /></div>
+            <div class="form-field"><label>신규 프리셋 자동 발굴</label><select id="chiefAutoDiscover"><option value="true">활성 (추천 라이브러리에 추가)</option><option value="false">비활성</option></select></div>
           </div>
           <div class="form-field"><label>대장 지시사항</label><input id="chiefInstructions" type="text" placeholder="심사 기준 입력" /></div>
         </div>
 
+        <div class="card" style="margin-bottom:14px;border-left:3px solid var(--accent);">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+            <div>
+              <strong style="font-size:14px;">큐레이션 펀드매니저 팀 프리셋 (5종 · 원클릭 팀 전환)</strong>
+              <div style="font-size:11.5px;color:var(--muted);margin-top:2px;">성향에 맞는 팀(부하 매니저 구성 + 대장 CIO·리스크 데스크 한도)을 한 번에 적용합니다. 기존에 설정한 AI 모델(Gemini/Claude 등)은 그대로 유지됩니다.</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <label style="margin:0;white-space:nowrap;">팀 총 예산 (CAD)</label>
+              <input id="teamPresetBudget" type="number" min="500" step="500" value="10000" style="width:120px;" />
+            </div>
+          </div>
+          <div id="teamPresetGrid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(265px,1fr));gap:10px;"></div>
+        </div>
+
         <div class="card" style="margin-bottom:14px;border-left:3px solid var(--green);">
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
-            <strong style="font-size:14px;">추천 펀드매니저 프리셋 라이브러리 (8종 · 원클릭 팀 합류)</strong>
+            <strong style="font-size:14px;">추천 펀드매니저 프리셋 라이브러리 (원클릭 팀 합류)</strong>
             <button class="approve" onclick="addAllMissingPresets()">미참여 프리셋 일괄 추가</button>
           </div>
           <div id="presetManagerBar" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;"></div>
@@ -645,6 +667,140 @@
   <div id="toast" class="toast"></div>
 
   <script>
+    const DRAFT_STORAGE_KEY = 'maple_form_drafts_v1';
+    const SCROLL_STORAGE_KEY = 'maple_tab_scrolls_v1';
+    const DIRTY_FIELDS = new Set();
+    let ACTIVE_TAB_ID = '';
+
+    function readJsonStorage(key) {
+      try {
+        const raw = localStorage.getItem(key);
+        return raw ? (JSON.parse(raw) || {}) : {};
+      } catch (_) {
+        return {};
+      }
+    }
+
+    function writeJsonStorage(key, obj) {
+      try { localStorage.setItem(key, JSON.stringify(obj || {})); } catch (_) {}
+    }
+
+    function isSafeToPersistInput(el) {
+      return Boolean(
+        el && el.id
+        && (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA')
+        && el.type !== 'password' && el.type !== 'file' && el.id !== 'unlockPinInput'
+      );
+    }
+
+    function isFieldProtected(id) {
+      const el = document.getElementById(id);
+      if (!el) return false;
+      const drafts = readJsonStorage(DRAFT_STORAGE_KEY);
+      return DIRTY_FIELDS.has(id) || document.activeElement === el || drafts[id] !== undefined;
+    }
+
+    function setFieldValueSafe(id, value, force = false) {
+      const el = document.getElementById(id);
+      if (!el || value === undefined || value === null) return;
+      if (!force && isFieldProtected(id)) return;
+      el.value = String(value);
+    }
+
+    function saveFieldDraft(el) {
+      if (!isSafeToPersistInput(el)) return;
+      DIRTY_FIELDS.add(el.id);
+      const drafts = readJsonStorage(DRAFT_STORAGE_KEY);
+      drafts[el.id] = el.value;
+      writeJsonStorage(DRAFT_STORAGE_KEY, drafts);
+    }
+
+    function clearFormDrafts(ids) {
+      const drafts = readJsonStorage(DRAFT_STORAGE_KEY);
+      let changed = false;
+      for (const id of ids) {
+        DIRTY_FIELDS.delete(id);
+        if (id in drafts) { delete drafts[id]; changed = true; }
+      }
+      if (changed) writeJsonStorage(DRAFT_STORAGE_KEY, drafts);
+    }
+
+    function populateProviderSelectSafe(provId, modelId, serverProv, serverModel, force = false) {
+      if (!force && (isFieldProtected(provId) || isFieldProtected(modelId))) {
+        const curProv = document.getElementById(provId)?.value || serverProv || 'deterministic';
+        const curMod = document.getElementById(modelId)?.value || serverModel || '';
+        populateProviderSelect(provId, curProv);
+        populateModelOptions(provId, modelId, curMod);
+        return;
+      }
+      populateProviderSelect(provId, serverProv || 'deterministic');
+      populateModelOptions(provId, modelId, serverModel || '');
+    }
+
+    function restoreSavedDrafts() {
+      const drafts = readJsonStorage(DRAFT_STORAGE_KEY);
+      const modelSelectPairs = [
+        ['chiefProvider', 'chiefModel'],
+        ['agtProvider', 'agtModel'],
+        ['deskAnalystProvider', 'deskAnalystModel'],
+      ];
+      const modelIds = new Set(modelSelectPairs.map(([, m]) => m));
+
+      for (const [id, val] of Object.entries(drafts)) {
+        if (modelIds.has(id)) continue;
+        const el = document.getElementById(id);
+        if (!el || !isSafeToPersistInput(el)) continue;
+        if (el.tagName === 'SELECT') {
+          const hasOpt = Array.from(el.options).some(o => o.value === String(val));
+          if (hasOpt) el.value = String(val);
+        } else {
+          el.value = String(val);
+        }
+        DIRTY_FIELDS.add(id);
+      }
+
+      for (const [provId, modelId] of modelSelectPairs) {
+        if (provId in drafts) {
+          populateModelOptions(provId, modelId, drafts[modelId] || '');
+        }
+        if (modelId in drafts) {
+          const mEl = document.getElementById(modelId);
+          if (mEl && Array.from(mEl.options).some(o => o.value === String(drafts[modelId]))) {
+            mEl.value = String(drafts[modelId]);
+            DIRTY_FIELDS.add(modelId);
+          }
+        }
+      }
+      if (drafts.editAgentId) {
+        const titleEl = document.getElementById('agentFormTitle');
+        if (titleEl && drafts.agtName) titleEl.textContent = `에이전트 편집: ${drafts.agtName}`;
+      }
+    }
+
+    function saveTabScroll(tabId = ACTIVE_TAB_ID) {
+      if (!tabId) return;
+      const scrolls = readJsonStorage(SCROLL_STORAGE_KEY);
+      scrolls[tabId] = Math.round(window.scrollY || document.documentElement.scrollTop || 0);
+      writeJsonStorage(SCROLL_STORAGE_KEY, scrolls);
+    }
+
+    function restoreTabScroll(tabId = ACTIVE_TAB_ID) {
+      if (!tabId) return;
+      const scrolls = readJsonStorage(SCROLL_STORAGE_KEY);
+      const y = Number(scrolls[tabId] || 0);
+      requestAnimationFrame(() => window.scrollTo(0, Number.isFinite(y) ? y : 0));
+    }
+
+    document.addEventListener('input', (ev) => saveFieldDraft(ev.target));
+    document.addEventListener('change', (ev) => saveFieldDraft(ev.target));
+
+    let _scrollSaveTimer = null;
+    window.addEventListener('scroll', () => {
+      if (_scrollSaveTimer) clearTimeout(_scrollSaveTimer);
+      _scrollSaveTimer = setTimeout(() => saveTabScroll(ACTIVE_TAB_ID), 120);
+    }, { passive: true });
+    window.addEventListener('beforeunload', () => saveTabScroll(ACTIVE_TAB_ID));
+
     function showToast(msg) {
       const el = document.getElementById('toast');
       el.textContent = msg;
@@ -886,9 +1042,9 @@
       await Promise.all([loadProposals(), loadPortfolio(), loadAudit()]);
     }
 
-    async function loadNotifications() {
+    async function loadNotifications(force = false) {
       const s = await api('/api/notifications/settings');
-      document.getElementById('notiTgChat').value = s.telegram_chat_id || '';
+      setFieldValueSafe('notiTgChat', s.telegram_chat_id || '', force);
       const active = [];
       if (s.telegram_bot_token_set) active.push('Telegram');
       if (s.discord_webhook_set) active.push('Discord');
@@ -906,8 +1062,9 @@
           slack_webhook_url: document.getElementById('notiSlack').value,
         }),
       });
+      clearFormDrafts(['notiTgChat']);
       showToast('알림 채널 설정을 암호화하여 저장했습니다.');
-      await loadNotifications();
+      await loadNotifications(true);
     }
 
     async function testNotification() {
@@ -951,28 +1108,25 @@
       if (current && models.includes(current)) modelSel.value = current;
     }
 
-    function applySyncedCatalog(providers) {
+    function applySyncedCatalog(providers, forceFormSync = false) {
       AI_PROVIDER_CATALOG = providers || [];
       document.getElementById('aiModelSyncStatus').innerHTML = AI_PROVIDER_CATALOG.map(p => {
         const cls = p.status === 'synced' ? 'green' : p.status === 'not_configured' ? 'blue' : 'amber';
         return `<span class="badge ${cls}">${p.provider.toUpperCase()}: ${p.status} (${p.models.length})</span>`;
       }).join('');
-      populateProviderSelect('chiefProvider', FM_STATE?.chief?.ai_provider || 'deterministic');
-      populateModelOptions('chiefProvider', 'chiefModel', FM_STATE?.chief?.ai_model || '');
-      populateProviderSelect('agtProvider', document.getElementById('agtProvider').value || 'deterministic');
-      populateModelOptions('agtProvider', 'agtModel', document.getElementById('agtModel').value || '');
-      populateProviderSelect('deskAnalystProvider', FM_STATE?.desk?.research_analyst?.ai_provider || 'deterministic');
-      populateModelOptions('deskAnalystProvider', 'deskAnalystModel', FM_STATE?.desk?.research_analyst?.ai_model || '');
+      populateProviderSelectSafe('chiefProvider', 'chiefModel', FM_STATE?.chief?.ai_provider || 'deterministic', FM_STATE?.chief?.ai_model || '', forceFormSync);
+      populateProviderSelectSafe('agtProvider', 'agtModel', document.getElementById('agtProvider').value || 'deterministic', document.getElementById('agtModel').value || '', forceFormSync);
+      populateProviderSelectSafe('deskAnalystProvider', 'deskAnalystModel', FM_STATE?.desk?.research_analyst?.ai_provider || 'deterministic', FM_STATE?.desk?.research_analyst?.ai_model || '', forceFormSync);
     }
 
     async function syncAiModels(force = false) {
       const data = await api(`/api/ai/models?force=${force ? 'true' : 'false'}`);
-      applySyncedCatalog(data.providers || []);
+      applySyncedCatalog(data.providers || [], false);
       if (force) showToast('실시간 AI 모델 동기화를 완료했습니다.');
     }
 
-    function renderAiCredStatus(c) {
-      document.getElementById('aiOllamaUrl').value = c.ollama_base_url || '';
+    function renderAiCredStatus(c, force = false) {
+      setFieldValueSafe('aiOllamaUrl', c.ollama_base_url || '', force);
       document.getElementById('aiCredBadges').innerHTML = `
         <span class="badge ${c.gemini_api_key_set ? 'green' : 'amber'}">Gemini: ${c.gemini_api_key_set ? '키 저장됨' : '미설정'}</span>
         <span class="badge ${c.openai_api_key_set ? 'green' : 'blue'}">OpenAI: ${c.openai_api_key_set ? '키 저장됨' : '미설정'}</span>
@@ -980,9 +1134,9 @@
       `;
     }
 
-    async function loadAiCredentials() {
+    async function loadAiCredentials(force = false) {
       const c = await api('/api/ai/credentials');
-      renderAiCredStatus(c);
+      renderAiCredStatus(c, force);
     }
 
     async function saveAiCredentials() {
@@ -996,8 +1150,9 @@
       document.getElementById('aiGeminiKey').value = '';
       document.getElementById('aiOpenaiKey').value = '';
       document.getElementById('aiAnthropicKey').value = '';
-      renderAiCredStatus(res.credentials || {});
-      applySyncedCatalog(res.providers || []);
+      clearFormDrafts(['aiOllamaUrl']);
+      renderAiCredStatus(res.credentials || {}, true);
+      applySyncedCatalog(res.providers || [], false);
       showToast('AI API 키를 암호화 저장하고 모델 목록을 즉시 동기화했습니다.');
     }
 
@@ -1012,7 +1167,7 @@
       showToast(`${which.toUpperCase()} API 키를 삭제했습니다.`);
     }
 
-    async function loadFundManagers() {
+    async function loadFundManagers(forceFormSync = false) {
       const state = await api('/api/fund-managers');
       FM_STATE = state;
       const chief = state.chief;
@@ -1021,6 +1176,43 @@
       badge.className = `badge ${chief.fund_manager_mode_enabled ? 'green' : 'amber'}`;
       document.getElementById('tabFmCount').textContent = String((state.agents || []).filter(a => a.status === 'ACTIVE').length);
 
+      const riskStyleMap = {
+        LOW: { badge: 'green', label: '초안정 · 원금보장' },
+        LOW_MED: { badge: 'blue', label: '안정 · 절세배당' },
+        MEDIUM: { badge: 'amber', label: '밸런스 · 중위험' },
+        HIGH: { badge: 'red', label: '고수익 · 고위험' },
+      };
+      document.getElementById('teamPresetGrid').innerHTML = (state.team_presets || []).map(t => {
+        const rs = riskStyleMap[t.risk_profile] || { badge: 'blue', label: t.risk_profile };
+        const co = t.chief_overrides || {};
+        const do_ = t.desk_overrides || {};
+        const memberPills = (t.members || []).map(m =>
+          `<span class="badge" style="font-size:11px;">${m.name} ${m.weight_pct}% (${m.budget_currency})</span>`
+        ).join('');
+        return `
+          <div class="stat-card" style="display:flex;flex-direction:column;justify-content:space-between;gap:8px;${t.is_active_team ? 'border-color:var(--green);' : ''}">
+            <div>
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;flex-wrap:wrap;">
+                <strong style="font-size:13.5px;">${t.name}</strong>
+                <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                  <span class="badge ${rs.badge}">${rs.label}</span>
+                  ${t.is_active_team ? '<span class="badge green">현재 구성</span>' : ''}
+                </div>
+              </div>
+              <div style="font-size:11.5px;color:#7dd3fc;margin-top:3px;">${t.subtitle}</div>
+              <div style="font-size:11.5px;color:var(--muted);margin-top:4px;line-height:1.45;">${t.description}</div>
+              <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:7px;">${memberPills}</div>
+              <div style="font-size:11px;color:#cbd5e1;margin-top:6px;">
+                대장 ${co.strictness || ''} · 전역MDD ${co.global_max_drawdown_pct ?? ''}% · 트레일링스탑 ${do_.trailing_stop_pct ?? ''}% · 일한도 ${do_.max_firm_trades_per_day ?? ''}건
+              </div>
+            </div>
+            <button class="primary" style="width:100%;" onclick="applyTeamPreset('${t.team_id}', '${t.name.replace(/'/g, "\\'")}')">
+              ${t.is_active_team ? '예산 맞춰 이 팀 재적용' : '이 팀으로 구성하기'}
+            </button>
+          </div>
+        `;
+      }).join('');
+
       document.getElementById('presetManagerBar').innerHTML = (state.presets || []).map(p => `
         <div class="stat-card" style="display:flex;flex-direction:column;justify-content:space-between;gap:6px;">
           <div>
@@ -1028,13 +1220,15 @@
               <strong style="font-size:13px;">${p.name}</strong>
               <span class="badge blue">$${Number(p.allocated_budget).toLocaleString()} ${p.budget_currency}</span>
             </div>
-            <div style="font-size:11px;color:#7dd3fc;margin-top:2px;">${p.personality} · MDD한도 ${p.max_drawdown_pct}%</div>
+            <div style="font-size:11px;color:#7dd3fc;margin-top:2px;">${p.personality} · MDD한도 ${p.max_drawdown_pct}% ${p.discovered_by_chief ? '<span class="badge amber">CIO 발굴</span>' : ''}</div>
             <div style="font-size:11.5px;color:var(--muted);margin-top:3px;">${p.tagline}</div>
+            ${p.discovery_rationale ? `<div style="font-size:11px;color:#fcd34d;margin-top:2px;">발굴: ${p.discovery_rationale}</div>` : ''}
           </div>
-          <div>
+          <div style="display:flex;gap:6px;">
             ${p.already_added
-              ? '<span class="badge green">팀 참여 중</span>'
-              : `<button class="primary" style="width:100%;" onclick="addPresetAgent('${p.preset_id}')">+ 팀에 추가</button>`}
+              ? '<span class="badge green" style="flex:1;text-align:center;">팀 참여 중</span>'
+              : `<button class="primary" style="flex:1;" onclick="addPresetAgent('${p.preset_id}')">+ 팀에 추가</button>`}
+            ${p.discovered_by_chief ? `<button style="padding:4px 8px;" onclick="deleteDiscoveredPreset('${p.preset_id}')">삭제</button>` : ''}
           </div>
         </div>
       `).join('');
@@ -1055,36 +1249,39 @@
         : '<span style="color:var(--muted);font-size:12px;">X-Ray: 보유 포지션 생성 시 숨은 팩터 노출도가 표시됩니다.</span>';
 
       if (desk.firm_max_single_symbol_pct) {
-        document.getElementById('deskMaxSymbolPct').value = desk.firm_max_single_symbol_pct;
-        document.getElementById('deskMaxFactorPct').value = desk.firm_max_factor_pct || 55;
-        document.getElementById('deskMaxVolPct').value = desk.firm_max_volatility_pct;
-        document.getElementById('deskMaxFirmTrades').value = desk.max_firm_trades_per_day;
-        document.getElementById('deskMaxFirmTrades30d').value = desk.max_firm_trades_per_30d || 12;
-        document.getElementById('deskMinHoldingDays').value = desk.min_holding_days ?? 14;
-        document.getElementById('deskBlockSameDay').value = String(desk.block_same_day_roundtrip ?? true);
-        document.getElementById('deskCraAntiDaytrading').value = String(desk.cra_anti_daytrading_enabled ?? true);
-        document.getElementById('deskCrashGuard').value = String(desk.crash_guard_enabled ?? true);
-        document.getElementById('deskCrashFreezeScore').value = desk.crash_buy_freeze_threshold ?? 65;
-        document.getElementById('deskCrashLiqScore').value = desk.crash_liquidation_threshold ?? 80;
-        document.getElementById('deskTrailingStopPct').value = desk.trailing_stop_pct ?? 8;
-        document.getElementById('deskLimitAbove').value = desk.prefer_limit_above_cad;
-        document.getElementById('deskRiskVeto').value = String(Boolean(desk.risk_manager?.veto_power));
-        document.getElementById('deskCompVeto').value = String(Boolean(desk.compliance_officer?.veto_power));
-        populateProviderSelect('deskAnalystProvider', desk.research_analyst?.ai_provider || 'deterministic');
-        populateModelOptions('deskAnalystProvider', 'deskAnalystModel', desk.research_analyst?.ai_model || '');
+        setFieldValueSafe('deskMaxSymbolPct', desk.firm_max_single_symbol_pct, forceFormSync);
+        setFieldValueSafe('deskMaxFactorPct', desk.firm_max_factor_pct || 55, forceFormSync);
+        setFieldValueSafe('deskMaxVolPct', desk.firm_max_volatility_pct, forceFormSync);
+        setFieldValueSafe('deskMaxFirmTrades', desk.max_firm_trades_per_day, forceFormSync);
+        setFieldValueSafe('deskMaxFirmTrades30d', desk.max_firm_trades_per_30d || 12, forceFormSync);
+        setFieldValueSafe('deskMinHoldingDays', desk.min_holding_days ?? 14, forceFormSync);
+        setFieldValueSafe('deskBlockSameDay', String(desk.block_same_day_roundtrip ?? true), forceFormSync);
+        setFieldValueSafe('deskCraAntiDaytrading', String(desk.cra_anti_daytrading_enabled ?? true), forceFormSync);
+        setFieldValueSafe('deskCrashGuard', String(desk.crash_guard_enabled ?? true), forceFormSync);
+        setFieldValueSafe('deskCrashFreezeScore', desk.crash_buy_freeze_threshold ?? 65, forceFormSync);
+        setFieldValueSafe('deskCrashLiqScore', desk.crash_liquidation_threshold ?? 80, forceFormSync);
+        setFieldValueSafe('deskTrailingStopPct', desk.trailing_stop_pct ?? 8, forceFormSync);
+        setFieldValueSafe('deskLimitAbove', desk.prefer_limit_above_cad, forceFormSync);
+        setFieldValueSafe('deskRiskVeto', String(Boolean(desk.risk_manager?.veto_power)), forceFormSync);
+        setFieldValueSafe('deskCompVeto', String(Boolean(desk.compliance_officer?.veto_power)), forceFormSync);
+        populateProviderSelectSafe('deskAnalystProvider', 'deskAnalystModel', desk.research_analyst?.ai_provider || 'deterministic', desk.research_analyst?.ai_model || '', forceFormSync);
       }
 
-      populateProviderSelect('chiefProvider', chief.ai_provider);
-      populateModelOptions('chiefProvider', 'chiefModel', chief.ai_model);
-      document.getElementById('chiefStrictness').value = chief.strictness;
-      document.getElementById('chiefMaxDd').value = chief.global_max_drawdown_pct;
-      document.getElementById('chiefAnomalyTrades').value = chief.anomaly_max_trades_per_day;
-      document.getElementById('chiefAnomalyRejections').value = chief.anomaly_max_rejections_streak;
-      document.getElementById('chiefAutoSuspend').value = String(chief.auto_suspend_enabled);
-      document.getElementById('chiefAutoRun').value = String(chief.fund_manager_mode_enabled);
-      document.getElementById('chiefAiGateEnabled').value = String(chief.ai_conviction_gate_enabled ?? true);
-      document.getElementById('chiefAiMinConviction').value = chief.ai_min_conviction ?? 60;
-      document.getElementById('chiefInstructions').value = chief.custom_instructions || '';
+      populateProviderSelectSafe('chiefProvider', 'chiefModel', chief.ai_provider, chief.ai_model, forceFormSync);
+      setFieldValueSafe('chiefStrictness', chief.strictness, forceFormSync);
+      setFieldValueSafe('chiefMaxDd', chief.global_max_drawdown_pct, forceFormSync);
+      setFieldValueSafe('chiefAnomalyTrades', chief.anomaly_max_trades_per_day, forceFormSync);
+      setFieldValueSafe('chiefAnomalyRejections', chief.anomaly_max_rejections_streak, forceFormSync);
+      setFieldValueSafe('chiefAutoSuspend', String(chief.auto_suspend_enabled), forceFormSync);
+      setFieldValueSafe('chiefAutoRun', String(chief.fund_manager_mode_enabled), forceFormSync);
+      setFieldValueSafe('chiefAiGateEnabled', String(chief.ai_conviction_gate_enabled ?? true), forceFormSync);
+      setFieldValueSafe('chiefAiMinConviction', chief.ai_min_conviction ?? 60, forceFormSync);
+      setFieldValueSafe('chiefTalentReviewEnabled', String(chief.talent_review_enabled ?? true), forceFormSync);
+      setFieldValueSafe('chiefTalentIntervalHours', chief.talent_review_interval_hours ?? 24, forceFormSync);
+      setFieldValueSafe('chiefFireThreshold', chief.fire_return_threshold_pct ?? -5, forceFormSync);
+      setFieldValueSafe('chiefFireMinAge', chief.fire_min_age_days ?? 7, forceFormSync);
+      setFieldValueSafe('chiefAutoDiscover', String(chief.auto_discover_presets ?? true), forceFormSync);
+      setFieldValueSafe('chiefInstructions', chief.custom_instructions || '', forceFormSync);
 
       const pSel = document.getElementById('agtPersonality');
       const prevPers = pSel.value;
@@ -1165,11 +1362,36 @@
           fund_manager_mode_enabled: document.getElementById('chiefAutoRun').value === 'true',
           ai_conviction_gate_enabled: document.getElementById('chiefAiGateEnabled').value === 'true',
           ai_min_conviction: Number(document.getElementById('chiefAiMinConviction').value),
+          talent_review_enabled: document.getElementById('chiefTalentReviewEnabled').value === 'true',
+          talent_review_interval_hours: Number(document.getElementById('chiefTalentIntervalHours').value),
+          fire_return_threshold_pct: Number(document.getElementById('chiefFireThreshold').value),
+          fire_min_age_days: Number(document.getElementById('chiefFireMinAge').value),
+          auto_discover_presets: document.getElementById('chiefAutoDiscover').value === 'true',
           custom_instructions: document.getElementById('chiefInstructions').value,
         }),
       });
+      clearFormDrafts([
+        'chiefProvider', 'chiefModel', 'chiefStrictness', 'chiefMaxDd',
+        'chiefAnomalyTrades', 'chiefAnomalyRejections', 'chiefAutoSuspend',
+        'chiefAutoRun', 'chiefAiGateEnabled', 'chiefAiMinConviction',
+        'chiefTalentReviewEnabled', 'chiefTalentIntervalHours',
+        'chiefFireThreshold', 'chiefFireMinAge', 'chiefAutoDiscover', 'chiefInstructions',
+      ]);
       showToast('대장 설정을 저장했습니다.');
-      await loadFundManagers();
+      await loadFundManagers(true);
+    }
+
+    async function runTalentReviewNow() {
+      const res = await api('/api/fund-managers/chief/talent-review', { method: 'POST' });
+      const discName = res.discovered_preset ? res.discovered_preset.name : '없음';
+      showToast(`정기 인사평가 완료: 해고 ${res.fired_count}명 · 신규 발굴 프리셋 '${discName}'`);
+      await Promise.all([loadFundManagers(false), loadAudit()]);
+    }
+
+    async function deleteDiscoveredPreset(presetId) {
+      await api(`/api/fund-managers/presets/${presetId}`, { method: 'DELETE' });
+      showToast('발굴된 프리셋을 라이브러리에서 삭제했습니다.');
+      await loadFundManagers(false);
     }
 
     async function saveDeskConfig() {
@@ -1196,8 +1418,14 @@
           compliance_officer: { ...(current.compliance_officer || {}), veto_power: document.getElementById('deskCompVeto').value === 'true' },
         }),
       });
+      clearFormDrafts([
+        'deskMaxSymbolPct', 'deskMaxFactorPct', 'deskMaxVolPct', 'deskMaxFirmTrades',
+        'deskMaxFirmTrades30d', 'deskMinHoldingDays', 'deskBlockSameDay', 'deskCraAntiDaytrading',
+        'deskCrashGuard', 'deskCrashFreezeScore', 'deskCrashLiqScore', 'deskTrailingStopPct',
+        'deskLimitAbove', 'deskRiskVeto', 'deskCompVeto', 'deskAnalystProvider', 'deskAnalystModel',
+      ]);
       showToast('전문 데스크 통제 설정을 저장했습니다.');
-      await loadFundManagers();
+      await loadFundManagers(true);
     }
 
     async function reallocateCapital() {
@@ -1210,6 +1438,25 @@
       const ag = await api(`/api/fund-managers/presets/${presetId}/add`, { method: 'POST' });
       showToast(`프리셋 '${ag.name}' 매니저를 팀에 추가했습니다.`);
       await Promise.all([loadFundManagers(), loadPaperLab()]);
+    }
+
+    async function applyTeamPreset(teamId, teamName) {
+      const budget = Math.max(500, Number(document.getElementById('teamPresetBudget')?.value || 10000));
+      if (!confirm(`'${teamName}' 프리셋(총 예산 $${budget.toLocaleString()} CAD)을 적용할까요?\n현재 부하 매니저 구성과 대장·리스크 데스크 한도가 새 팀 기준으로 재편됩니다 (기존 AI 모델 설정은 유지).`)) {
+        return;
+      }
+      const res = await api(`/api/fund-managers/team-presets/${teamId}/apply`, {
+        method: 'POST',
+        body: JSON.stringify({ total_budget_cad: budget }),
+      });
+      clearFormDrafts([
+        'chiefStrictness', 'chiefMaxDd', 'chiefAutoSuspend', 'chiefAiGateEnabled',
+        'chiefAiMinConviction', 'chiefFireThreshold',
+        'deskMaxSymbolPct', 'deskMaxFactorPct', 'deskMaxVolPct', 'deskMaxFirmTrades',
+        'deskMinHoldingDays', 'deskCrashFreezeScore', 'deskCrashLiqScore', 'deskTrailingStopPct',
+      ]);
+      showToast(`'${res.team?.name || teamName}' 팀 구성을 완료했습니다 (부하 ${(res.agents || []).length}명).`);
+      await Promise.all([loadFundManagers(true), loadPaperLab(), loadAudit()]);
     }
 
     async function addAllMissingPresets() {
@@ -1296,6 +1543,7 @@
 
     function selectPaperReport(sessionId) {
       SELECTED_PAPER_SESSION_ID = sessionId;
+      try { localStorage.setItem('maple_selected_paper_id', sessionId); } catch (_) {}
       const sess = (PAPER_STATE?.history || []).find(h => h.session_id === sessionId);
       if (sess) renderPaperReport(sess);
     }
@@ -1412,9 +1660,11 @@
       document.getElementById('agtAllowedCurrencies').value = (a.allowed_currencies || ['CAD', 'USD']).join(',');
       document.getElementById('agtExecPolicy').value = a.execution_policy;
       document.getElementById('agtInstructions').value = a.custom_instructions || '';
+      ['editAgentId','agtName','agtPersonality','agtProvider','agtModel','agtBudget','agtCurrency','agtMaxDd','agtMaxTradePct','agtMaxDailyTrades','agtMinScore','agtAllowedCurrencies','agtExecPolicy','agtInstructions'].forEach(id => saveFieldDraft(document.getElementById(id)));
     }
 
     function resetAgentForm() {
+      clearFormDrafts(['editAgentId','agtName','agtPersonality','agtProvider','agtModel','agtBudget','agtCurrency','agtMaxDd','agtMaxTradePct','agtMaxDailyTrades','agtMinScore','agtAllowedCurrencies','agtExecPolicy','agtInstructions']);
       document.getElementById('editAgentId').value = '';
       document.getElementById('agentFormTitle').textContent = '새 부하 에이전트 추가 / 세팅';
       document.getElementById('agtName').value = '';
@@ -1439,6 +1689,7 @@
       };
       if (editId) await api(`/api/fund-managers/agents/${editId}`, { method: 'PUT', body: JSON.stringify(payload) });
       else await api('/api/fund-managers/agents', { method: 'POST', body: JSON.stringify(payload) });
+      clearFormDrafts(['editAgentId','agtName','agtPersonality','agtProvider','agtModel','agtBudget','agtCurrency','agtMaxDd','agtMaxTradePct','agtMaxDailyTrades','agtMinScore','agtAllowedCurrencies','agtExecPolicy','agtInstructions']);
       showToast(`에이전트 '${name}' 저장 완료`);
       resetAgentForm();
       await loadFundManagers();
@@ -1599,18 +1850,18 @@
         secEntries.map(([k, v]) => `<span class="badge">${k}: $${Number(v).toLocaleString()}</span>`).join('');
     }
 
-    async function loadSettings() {
+    async function loadSettings(force = false) {
       const s = await api('/api/settings');
-      document.getElementById('setTfsaRoom').value = s.tfsa_available_room_cad;
-      document.getElementById('setMaxOrder').value = s.max_single_order_cad;
-      document.getElementById('setMaxWeight').value = s.max_single_position_pct;
-      document.getElementById('setRiskProfile').value = s.risk_profile;
-      document.getElementById('setUsdAccount').value = String(s.ws_has_usd_account);
-      document.getElementById('setCraSafeMode').value = String(s.cra_safe_tfsa_mode ?? true);
-      document.getElementById('setMax30dTrades').value = s.max_30d_trades ?? 12;
-      document.getElementById('setMinHoldingDays').value = s.min_holding_days ?? 14;
-      document.getElementById('setCrashBuyFreeze').value = String(s.crash_buy_freeze_enabled ?? true);
-      document.getElementById('setDryRun').value = String(s.dry_run);
+      setFieldValueSafe('setTfsaRoom', s.tfsa_available_room_cad, force);
+      setFieldValueSafe('setMaxOrder', s.max_single_order_cad, force);
+      setFieldValueSafe('setMaxWeight', s.max_single_position_pct, force);
+      setFieldValueSafe('setRiskProfile', s.risk_profile, force);
+      setFieldValueSafe('setUsdAccount', String(s.ws_has_usd_account), force);
+      setFieldValueSafe('setCraSafeMode', String(s.cra_safe_tfsa_mode ?? true), force);
+      setFieldValueSafe('setMax30dTrades', s.max_30d_trades ?? 12, force);
+      setFieldValueSafe('setMinHoldingDays', s.min_holding_days ?? 14, force);
+      setFieldValueSafe('setCrashBuyFreeze', String(s.crash_buy_freeze_enabled ?? true), force);
+      setFieldValueSafe('setDryRun', String(s.dry_run), force);
       const modeBadge = document.getElementById('modeBadge');
       modeBadge.textContent = (s.dry_run || !s.live_trading_enabled) ? 'DRY-RUN 시뮬레이션' : 'LIVE TRADING 활성';
       modeBadge.className = `badge ${(s.dry_run || !s.live_trading_enabled) ? 'amber' : 'red'}`;
@@ -1634,8 +1885,12 @@
           dry_run: document.getElementById('setDryRun').value === 'true',
         }),
       });
+      clearFormDrafts([
+        'setTfsaRoom', 'setMaxOrder', 'setMaxWeight', 'setRiskProfile', 'setUsdAccount',
+        'setCraSafeMode', 'setMax30dTrades', 'setMinHoldingDays', 'setCrashBuyFreeze', 'setDryRun',
+      ]);
       showToast('설정을 저장하고 추천 점수를 재계산했습니다.');
-      await Promise.all([loadSettings(), loadRecommendations(), loadPortfolio()]);
+      await Promise.all([loadSettings(true), loadRecommendations(), loadPortfolio()]);
     }
 
     async function loadAudit() {
@@ -1643,7 +1898,7 @@
       document.getElementById('auditList').innerHTML = data.logs.map(l => `<div class="card" style="padding:8px 10px;font-size:12px;"><span class="badge blue">${l.event_type}</span> ${l.summary}</div>`).join('');
     }
 
-    async function loadConnections() {
+    async function loadConnections(force = false) {
       const data = await api('/api/connections');
       const ws = data.wealthsimple || {};
       const stored = ws.stored_connection;
@@ -1651,13 +1906,14 @@
       const status = stored ? stored.status : (ws.env_credentials_present ? 'ENV_READY' : 'DISCONNECTED');
       badge.textContent = status;
       badge.className = `badge ${status === 'CONNECTED' ? 'green' : status.includes('SAVED') || status.includes('REGISTERED') ? 'blue' : 'amber'}`;
-      if (stored?.metadata?.user_id) document.getElementById('wsUserId').value = stored.metadata.user_id;
-      if (stored) document.getElementById('wsLiveEnabled').value = String(Boolean(stored.live_enabled));
+      if (stored?.metadata?.user_id) setFieldValueSafe('wsUserId', stored.metadata.user_id, force);
+      if (stored) setFieldValueSafe('wsLiveEnabled', String(Boolean(stored.live_enabled)), force);
     }
 
     async function saveWsKeys() {
       await api('/api/connections/wealthsimple', { method: 'POST', body: JSON.stringify({ snaptrade_client_id: document.getElementById('wsClientId').value, snaptrade_consumer_key: document.getElementById('wsConsumerKey').value, snaptrade_user_id: document.getElementById('wsUserId').value, live_enabled: document.getElementById('wsLiveEnabled').value === 'true' }) });
-      showToast('SnapTrade 키를 저장했습니다.'); await loadConnections();
+      clearFormDrafts(['wsClientId', 'wsUserId', 'wsLiveEnabled']);
+      showToast('SnapTrade 키를 저장했습니다.'); await loadConnections(true);
     }
     async function registerSnapTradeUser() { await api('/api/connections/wealthsimple/register', { method: 'POST', body: JSON.stringify({ user_id: document.getElementById('wsUserId').value }) }); showToast('유저 등록 완료'); await loadConnections(); }
     async function openWsPortal() { const res = await api('/api/connections/wealthsimple/portal', { method: 'POST', body: JSON.stringify({ trade_enabled: document.getElementById('wsLiveEnabled').value === 'true' }) }); document.getElementById('wsPortalLinkBox').innerHTML = `<a href="${res.redirect_uri}" target="_blank" style="color:#38bdf8;">Wealthsimple 로그인 열기 ↗</a>`; window.open(res.redirect_uri, '_blank', 'noopener'); }
@@ -1710,16 +1966,18 @@
     }
 
     // --- Tab Routing & Real-Time SSE ---
-    function switchTab(tabId) {
+    function switchTab(tabId, opts = { restoreScroll: true }) {
       const validIds = ['tab-market', 'tab-recs', 'tab-orders', 'tab-fm', 'tab-analytics', 'tab-portfolio'];
       const target = validIds.includes(tabId) ? tabId : 'tab-market';
+      if (ACTIVE_TAB_ID && ACTIVE_TAB_ID !== target) saveTabScroll(ACTIVE_TAB_ID);
+      ACTIVE_TAB_ID = target;
       document.querySelectorAll('.tab-panel').forEach(el => el.classList.toggle('active', el.id === target));
       document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.toggle('active', btn.dataset.tab === target));
       try {
         localStorage.setItem('maple_active_tab', target);
         if (window.location.hash !== `#${target}`) history.replaceState(null, '', `#${target}`);
       } catch (_) {}
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (opts.restoreScroll !== false) restoreTabScroll(target);
     }
 
     function updateSyncBadge(isoTime) {
@@ -1730,8 +1988,12 @@
     }
 
     async function syncLiveViews(updatedAt) {
-      await Promise.all([loadMarket(), loadRecommendations(), loadPortfolio(), loadFundManagers()]);
+      const prevY = window.scrollY || document.documentElement.scrollTop || 0;
+      await Promise.all([loadMarket(), loadRecommendations(), loadPortfolio(), loadFundManagers(false)]);
       updateSyncBadge(updatedAt);
+      if (Math.abs((window.scrollY || 0) - prevY) > 4) {
+        requestAnimationFrame(() => window.scrollTo(0, prevY));
+      }
     }
 
     function connectLiveStream() {
@@ -1805,21 +2067,31 @@
     }
 
     async function bootstrapAll() {
+      const drafts = readJsonStorage(DRAFT_STORAGE_KEY);
+      if (drafts.filterType) setFieldValueSafe('filterType', drafts.filterType, true);
+      if (drafts.filterCurrency) setFieldValueSafe('filterCurrency', drafts.filterCurrency, true);
+      if (drafts.filterMinScore !== undefined) setFieldValueSafe('filterMinScore', drafts.filterMinScore, true);
+      try { SELECTED_PAPER_SESSION_ID = localStorage.getItem('maple_selected_paper_id') || ''; } catch (_) {}
+
       await Promise.all([
         loadEmergencyStatus(), loadMarket(), loadRecommendations(), loadPortfolio(), loadProposals(),
-        loadAudit(), loadSettings(), loadConnections(), loadNotifications(), loadAiCredentials(),
+        loadAudit(), loadSettings(false), loadConnections(false), loadNotifications(false), loadAiCredentials(false),
         loadDividendsAndLedger(), saveAndPreviewRebalance(), runBacktestAndMc(),
-        syncAiModels(false).then(() => Promise.all([loadFundManagers(), loadPaperLab()])),
+        syncAiModels(false).then(() => Promise.all([loadFundManagers(false), loadPaperLab()])),
       ]);
+      restoreSavedDrafts();
       updateSyncBadge();
       connectLiveStream();
+      restoreTabScroll(ACTIVE_TAB_ID);
+      setTimeout(() => restoreTabScroll(ACTIVE_TAB_ID), 120);
     }
 
     (function init() {
+      if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
       const hashTab = (window.location.hash || '').replace(/^#/, '');
       let savedTab = '';
       try { savedTab = localStorage.getItem('maple_active_tab') || ''; } catch (_) {}
-      switchTab(hashTab || savedTab || 'tab-market');
+      switchTab(hashTab || savedTab || 'tab-market', { restoreScroll: false });
       document.getElementById('txDate').value = new Date().toISOString().slice(0, 10);
       checkAuthStatus().then(auth => {
         if (!auth.pin_enabled || auth.unlocked) bootstrapAll().catch(err => showToast(err.message));
