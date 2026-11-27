@@ -136,7 +136,10 @@ class NotificationService:
                         [
                             {"text": "✅ 최종 승인", "callback_data": f"APPROVE:{proposal_id}"},
                             {"text": "❌ 반려", "callback_data": f"REJECT:{proposal_id}"},
-                        ]
+                        ],
+                        [
+                            {"text": "🚨 비상 종료", "callback_data": "EMERGENCY_STOP:ALL"},
+                        ],
                     ]
                 }
             if self._post_json(tg_url, tg_payload):

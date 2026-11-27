@@ -288,6 +288,9 @@ class InvestmentOrchestrator:
         if proposal.guardrail.status == GuardrailStatus.BLOCK:
             raise ProposalError(400, "TFSA 가드레일 BLOCK 상태 주문은 실행할 수 없습니다.")
 
+        if self.repo.get_portfolio_settings().emergency_stop:
+            raise ProposalError(423, "비상 종료(Emergency Kill Switch) 발동 중에는 주문을 실행할 수 없습니다.")
+
         try:
             result = self.broker.place_order(proposal)
         except Exception as exc:
@@ -339,6 +342,8 @@ class InvestmentOrchestrator:
         return {
             "dry_run": ps.dry_run,
             "live_trading_enabled": ps.live_trading_enabled,
+            "emergency_stop": ps.emergency_stop,
+            "emergency_stop_reason": ps.emergency_stop_reason,
             "pending_approvals": sum(1 for p in proposals if p.status == ProposalStatus.PENDING_APPROVAL),
             "approved_ready": sum(1 for p in proposals if p.status == ProposalStatus.APPROVED),
             "executed_count": sum(1 for p in proposals if p.status == ProposalStatus.EXECUTED),

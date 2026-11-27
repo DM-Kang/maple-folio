@@ -1134,6 +1134,18 @@ class FundManagerEngine:
 
     def run_cycle(self, agent_id: str | None = None) -> dict[str, Any]:
         """Run the 6-role institutional workflow (Analyst -> PM -> CIO -> Risk -> Compliance -> Trader)."""
+        ps = self.repo.get_portfolio_settings()
+        if ps.emergency_stop:
+            usd_cad = self.orchestrator.market_provider.get_usd_cad_rate()
+            return {
+                "emergency_stop_active": True,
+                "consultations_count": 0,
+                "consultations": [],
+                "supervision_events_count": 0,
+                "supervision_events": [],
+                "firm_metrics": self.compute_firm_metrics(usd_cad),
+                "message": "비상 종료 발동 중으로 펀드매니저 운용이 중지되었습니다.",
+            }
         sup_events = self.supervise_all_agents()
         chief = self.repo.get_chief_config()
         desk = self.repo.get_desk_config()

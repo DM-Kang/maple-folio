@@ -171,9 +171,14 @@
       <span id="liveSyncBadge" class="badge green"><span class="pulse-dot"></span>실시간 자동 업데이트</span>
       <span id="modeBadge" class="badge amber">DRY-RUN 시뮬레이션</span>
       <span id="tfsaRoomBadge" class="badge blue">TFSA 잔여 한도: -</span>
+      <button id="emergencyKillBtn" class="danger" style="font-weight:700;" onclick="triggerEmergencyStop()">🚨 비상 종료</button>
       <button id="lockBtn" style="display:none;" onclick="logoutPin()">잠금</button>
     </div>
   </header>
+  <div id="emergencyBanner" style="display:none;max-width:1380px;margin:10px auto 0;padding:10px 18px;background:rgba(239,68,68,.18);border:1px solid #ef4444;border-radius:10px;color:#fecaca;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+    <div><strong>🚨 비상 종료 발동 중:</strong> <span id="emergencyBannerText">모든 펀드매니저·실거래·주문 실행이 즉시 차단되었습니다.</span></div>
+    <button class="approve" onclick="resumeEmergencyStop()">비상 종료 해제 (DRY-RUN 복귀)</button>
+  </div>
 
   <nav class="tab-nav" role="tablist" aria-label="기능 탭">
     <button class="tab-btn active" data-tab="tab-market" onclick="switchTab('tab-market')">시장 · 뉴스 · 캘린더</button>
@@ -535,6 +540,17 @@
               <button class="approve" onclick="configurePin()">PIN 잠금 설정/해제</button>
               <span id="pinStatusBadge" class="badge blue">PIN 미설정</span>
             </div>
+
+            <hr style="border:0;border-top:1px solid var(--border);margin:16px 0;" />
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap;">
+              <h3 style="margin:0;font-size:14px;">원격 비상 종료 (Remote Kill Switch · iOS 단축어 / curl / Telegram)</h3>
+              <span id="remoteTokenStatusBadge" class="badge blue">원격 토큰 미발급</span>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+              <button class="danger" onclick="rotateEmergencyToken()">원격 비상 종료 토큰 발급/재발급</button>
+              <button onclick="triggerEmergencyStop()">비상 종료 즉시 테스트</button>
+            </div>
+            <pre id="remoteEmergencySnippet" style="white-space:pre-wrap;font-family:monospace;font-size:11.5px;color:#cbd5e1;margin:0;background:#0d1422;padding:10px;border-radius:8px;border:1px solid var(--border);">토큰을 발급하면 스마트폰(단축어/curl)에서 PIN 잠금 상태에서도 1회 요청으로 즉시 비상 종료할 수 있는 명령어가 표시됩니다. Tailscale HTTPS 접속 및 Telegram 알림의 '🚨 비상 종료' 버튼도 동일하게 작동합니다.</pre>
           </div>
         </div>
       </section>
@@ -1399,11 +1415,64 @@
       es.addEventListener('fund_managers_updated', () => {
         Promise.all([loadFundManagers(), loadProposals(), loadAudit()]).catch(() => {});
       });
+      es.addEventListener('emergency_stop_updated', () => {
+        Promise.all([loadEmergencyStatus(), loadFundManagers(), loadProposals(), loadSettings(), loadAudit()]).catch(() => {});
+      });
+    }
+
+    async function loadEmergencyStatus() {
+      const s = await api('/api/ops/emergency-stop');
+      const banner = document.getElementById('emergencyBanner');
+      const btn = document.getElementById('emergencyKillBtn');
+      const tokBadge = document.getElementById('remoteTokenStatusBadge');
+      if (tokBadge) {
+        tokBadge.textContent = s.remote_token_configured ? '원격 토큰 활성' : '원격 토큰 미발급';
+        tokBadge.className = `badge ${s.remote_token_configured ? 'green' : 'blue'}`;
+      }
+      if (s.active) {
+        banner.style.display = 'flex';
+        document.getElementById('emergencyBannerText').textContent = `${s.reason} · 경로: ${s.source} (${s.activated_at ? new Date(s.activated_at).toLocaleString() : ''})`;
+        if (btn) { btn.textContent = '🚨 비상 종료 활성됨'; btn.disabled = true; }
+      } else {
+        banner.style.display = 'none';
+        if (btn) { btn.textContent = '🚨 비상 종료'; btn.disabled = false; }
+      }
+    }
+
+    async function triggerEmergencyStop() {
+      if (!confirm('🚨 비상 종료를 발동하시겠습니까?\n\n• 모든 펀드매니저 자동 운용 및 활성 에이전트 즉시 중지\n• 대기/승인 주문 전체 자동 취소\n• DRY-RUN 강제 전환 및 신규/실행 주문 원천 차단')) return;
+      const reason = prompt('비상 종료 사유 (선택):', '사용자 수동 비상 종료') ?? '사용자 수동 비상 종료';
+      const res = await api('/api/ops/emergency-stop/activate', {
+        method: 'POST',
+        body: JSON.stringify({ reason, source: 'DASHBOARD' }),
+      });
+      showToast(`🚨 비상 종료 발동 완료 (PM ${res.paused_agents}개 중지, 주문 ${res.cancelled_proposals}건 취소)`);
+      await Promise.all([loadEmergencyStatus(), loadSettings(), loadFundManagers(), loadProposals(), loadAudit()]);
+    }
+
+    async function resumeEmergencyStop() {
+      if (!confirm('비상 종료를 해제하고 DRY-RUN 상태로 복귀하시겠습니까? (실거래는 계속 비활성화됩니다)')) return;
+      const reactivate = confirm('비상 종료로 일시 정지된 펀드매니저 에이전트들도 다시 ACTIVE로 재개할까요?');
+      await api('/api/ops/emergency-stop/resume', {
+        method: 'POST',
+        body: JSON.stringify({ note: '대시보드 수동 해제', reactivate_agents: reactivate }),
+      });
+      showToast('비상 종료를 해제했습니다 (DRY-RUN 상태 유지).');
+      await Promise.all([loadEmergencyStatus(), loadSettings(), loadFundManagers(), loadAudit()]);
+    }
+
+    async function rotateEmergencyToken() {
+      const res = await api('/api/ops/emergency-stop/token/rotate', { method: 'POST' });
+      const url = `${window.location.origin}${res.remote_endpoint}`;
+      document.getElementById('remoteEmergencySnippet').textContent =
+        `원격 URL: ${url}\n헤더: X-Emergency-Token: ${res.token}\n\ncurl 예시:\ncurl -X POST "${url}" -H "X-Emergency-Token: ${res.token}" -H "Content-Type: application/json" -d '{"reason":"모바일 원격 비상 종료"}'`;
+      showToast('새 원격 비상 종료 토큰을 발급했습니다. 안전하게 복사해 보관하세요.');
+      await loadEmergencyStatus();
     }
 
     async function bootstrapAll() {
       await Promise.all([
-        loadMarket(), loadRecommendations(), loadPortfolio(), loadProposals(),
+        loadEmergencyStatus(), loadMarket(), loadRecommendations(), loadPortfolio(), loadProposals(),
         loadAudit(), loadSettings(), loadConnections(), loadNotifications(),
         loadDividendsAndLedger(), saveAndPreviewRebalance(), runBacktestAndMc(),
         syncAiModels(false).then(() => loadFundManagers()),

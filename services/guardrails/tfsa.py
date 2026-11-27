@@ -45,6 +45,19 @@ class TFSAGuardrailEvaluator:
 
         total_cad = round(gross_cad + (fx_fee_cad if side == OrderSide.BUY else 0.0), 2)
 
+        # 0. Global Emergency Kill Switch
+        if settings.emergency_stop:
+            issues.append(
+                GuardrailIssue(
+                    code="EMERGENCY_STOP_ACTIVE",
+                    severity=GuardrailStatus.BLOCK,
+                    message=(
+                        "비상 종료(Emergency Kill Switch)가 발동되어 모든 주문이 차단되었습니다. "
+                        f"({settings.emergency_stop_reason or '해제 후 다시 시도하세요.'})"
+                    ),
+                )
+            )
+
         # 1. TFSA eligibility & Wealthsimple tradability
         if not quote.tfsa_eligible:
             issues.append(

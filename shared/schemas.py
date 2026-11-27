@@ -347,6 +347,10 @@ class PortfolioSettings(BaseModel):
     max_30d_trades: int = Field(default=12, ge=1, le=200)
     min_holding_days: int = Field(default=14, ge=0, le=365)
     crash_buy_freeze_enabled: bool = True
+    emergency_stop: bool = False
+    emergency_stop_reason: str = ""
+    emergency_stop_source: str = ""
+    emergency_stop_at: datetime | None = None
 
 
 # === Hierarchical Fund Manager Mode ===

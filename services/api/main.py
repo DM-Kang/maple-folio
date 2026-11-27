@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+import hmac
 import json
 from pathlib import Path
+import secrets
 from typing import Any
 
-from fastapi import FastAPI, File, HTTPException, Query, Request, Response, UploadFile
+from fastapi import Body, FastAPI, File, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -25,6 +27,7 @@ from shared.schemas import (
     AgentPersonality,
     AgentStatus,
     AssetType,
+    AuditLogEntry,
     ChiefAgentConfig,
     ChiefSupervisionEvent,
     Currency,
@@ -34,6 +37,7 @@ from shared.schemas import (
     OrderSide,
     OrderType,
     PortfolioSettings,
+    ProposalStatus,
     TargetAllocationItem,
     TFSATransaction,
     WatchlistItem,
@@ -178,6 +182,21 @@ class PinRequest(BaseModel):
     pin: str = ""
 
 
+class EmergencyStopRequest(BaseModel):
+    """Payload to trigger global Emergency Kill Switch locally or remotely."""
+
+    reason: str = "사용자 비상 종료 요청"
+    source: str = "DASHBOARD"
+    token: str = ""
+
+
+class EmergencyResumeRequest(BaseModel):
+    """Payload to disarm the Emergency Kill Switch safely (stays in DRY-RUN)."""
+
+    note: str = "사용자 비상 종료 해제"
+    reactivate_agents: bool = False
+
+
 def create_app(
     settings: Settings | None = None,
     repo: InvestmentRepository | None = None,
@@ -233,7 +252,8 @@ def create_app(
                         }
                     )
                     chief_cfg = repository.get_chief_config()
-                    if chief_cfg.fund_manager_mode_enabled:
+                    ps_live = repository.get_portfolio_settings()
+                    if chief_cfg.fund_manager_mode_enabled and not ps_live.emergency_stop:
                         cycle_res = await asyncio.to_thread(fm_engine.run_cycle)
                         if cycle_res["supervision_events_count"] > 0 and notifier.get_settings().notify_on_suspension:
                             for evt in cycle_res["supervision_events"]:
@@ -292,7 +312,7 @@ def create_app(
             pin_auth.is_enabled()
             and path.startswith("/api/")
             and not path.startswith("/api/auth/")
-            and path != "/api/notifications/telegram/callback"
+            and path not in {"/api/notifications/telegram/callback", "/api/ops/emergency-stop/remote"}
         ):
             token = request.cookies.get(pin_auth.COOKIE_NAME) or request.headers.get("X-Maple-Session")
             if not pin_auth.verify_session_token(token):
@@ -892,15 +912,151 @@ def create_app(
         delivery = notifier.send_alert("MapleFolio 데일리 브리핑", briefing)
         return {"briefing": briefing, "delivery": delivery}
 
+    def _get_remote_emergency_token() -> str:
+        stored = repository.get_broker_connection("emergency_remote", include_secrets=True) or {}
+        return str((stored.get("credentials") or {}).get("token") or "").strip()
+
+    def _rotate_remote_emergency_token() -> str:
+        new_tok = secrets.token_urlsafe(24)
+        repository.upsert_broker_connection(
+            broker="emergency_remote",
+            auth_mode="TOKEN",
+            status="CONFIGURED",
+            credentials={"token": new_tok},
+            metadata={"rotated_at": utc_now().isoformat()},
+        )
+        return new_tok
+
+    def _emergency_status_payload(ps: PortfolioSettings | None = None) -> dict[str, Any]:
+        cur = ps or repository.get_portfolio_settings()
+        return {
+            "active": cur.emergency_stop,
+            "reason": cur.emergency_stop_reason,
+            "source": cur.emergency_stop_source,
+            "activated_at": cur.emergency_stop_at.isoformat() if cur.emergency_stop_at else None,
+            "remote_token_configured": bool(_get_remote_emergency_token()),
+            "dry_run": cur.dry_run,
+            "live_trading_enabled": cur.live_trading_enabled,
+        }
+
+    def _activate_emergency_stop(reason: str, source: str) -> dict[str, Any]:
+        clean_reason = reason.strip() or "사용자 비상 종료 요청"
+        clean_source = source.strip().upper() or "DASHBOARD"
+        ps = repository.get_portfolio_settings()
+        ps.emergency_stop = True
+        ps.emergency_stop_reason = clean_reason
+        ps.emergency_stop_source = clean_source
+        ps.emergency_stop_at = utc_now()
+        ps.dry_run = True
+        ps.live_trading_enabled = False
+        repository.save_portfolio_settings(ps)
+
+        chief = repository.get_chief_config()
+        if chief.fund_manager_mode_enabled:
+            chief.fund_manager_mode_enabled = False
+            repository.save_chief_config(chief)
+
+        paused_agents = 0
+        for ag in repository.list_agents():
+            if ag.status == AgentStatus.ACTIVE:
+                ag.status = AgentStatus.PAUSED
+                ag.suspended_reason = f"비상 종료 발동 ({clean_source}): {clean_reason}"
+                repository.save_agent(ag)
+                paused_agents += 1
+
+        cancelled_proposals = 0
+        for prop in repository.list_proposals():
+            if prop.status in {ProposalStatus.PENDING_APPROVAL, ProposalStatus.APPROVED}:
+                prop.status = ProposalStatus.REJECTED
+                prop.execution_message = f"비상 종료로 자동 취소 ({clean_source})"
+                repository.save_proposal(prop)
+                cancelled_proposals += 1
+
+        repository.append_audit_log(
+            AuditLogEntry(
+                event_type="EMERGENCY_STOP_ACTIVATED",
+                summary=(
+                    f"비상 종료 발동 ({clean_source}): {clean_reason} · "
+                    f"에이전트 {paused_agents}개 중지, 대기/승인 주문 {cancelled_proposals}건 취소, DRY-RUN 강제 전환"
+                ),
+                details={
+                    "source": clean_source,
+                    "reason": clean_reason,
+                    "paused_agents": paused_agents,
+                    "cancelled_proposals": cancelled_proposals,
+                },
+            )
+        )
+        _broadcast_event(
+            {
+                "type": "emergency_stop_updated",
+                "active": True,
+                "source": clean_source,
+                "reason": clean_reason,
+                "updated_at": utc_now().isoformat(),
+            }
+        )
+        notifier.send_alert(
+            "🚨 MapleFolio 비상 종료 발동",
+            f"경로: {clean_source}\n사유: {clean_reason}\n중지된 PM: {paused_agents}개 / 취소된 주문: {cancelled_proposals}건\n모든 실거래 및 자동 운용이 즉시 차단되었습니다.",
+        )
+        return {
+            **_emergency_status_payload(ps),
+            "paused_agents": paused_agents,
+            "cancelled_proposals": cancelled_proposals,
+        }
+
+    def _resume_emergency_stop(note: str, reactivate_agents: bool) -> dict[str, Any]:
+        ps = repository.get_portfolio_settings()
+        ps.emergency_stop = False
+        ps.emergency_stop_reason = ""
+        ps.emergency_stop_source = ""
+        ps.emergency_stop_at = None
+        ps.dry_run = True
+        ps.live_trading_enabled = False
+        repository.save_portfolio_settings(ps)
+
+        reactivated = 0
+        if reactivate_agents:
+            for ag in repository.list_agents():
+                if ag.status == AgentStatus.PAUSED and "비상 종료 발동" in (ag.suspended_reason or ""):
+                    ag.status = AgentStatus.ACTIVE
+                    ag.suspended_reason = ""
+                    repository.save_agent(ag)
+                    reactivated += 1
+
+        clean_note = note.strip() or "사용자 비상 종료 해제"
+        repository.append_audit_log(
+            AuditLogEntry(
+                event_type="EMERGENCY_STOP_RESUMED",
+                summary=f"비상 종료 해제 ({clean_note}) · 안전을 위해 DRY-RUN 모드 유지, 재개 PM {reactivated}개",
+            )
+        )
+        _broadcast_event(
+            {
+                "type": "emergency_stop_updated",
+                "active": False,
+                "updated_at": utc_now().isoformat(),
+            }
+        )
+        notifier.send_alert(
+            "MapleFolio 비상 종료 해제",
+            f"사유: {clean_note}\n안전을 위해 DRY-RUN 상태로 복귀했으며, 재개된 PM: {reactivated}개입니다.",
+        )
+        return {**_emergency_status_payload(ps), "reactivated_agents": reactivated}
+
     @app.post("/api/notifications/telegram/callback")
     def handle_telegram_callback(req: TelegramCallbackRequest) -> dict[str, Any]:
-        """Process Telegram inline button callback (`APPROVE:<id>` or `REJECT:<id>`)."""
+        """Process Telegram inline button callback (`APPROVE:<id>`, `REJECT:<id>`, or `EMERGENCY_STOP:ALL`)."""
         expected_secret = app_settings.telegram_webhook_secret.strip()
         if expected_secret and req.secret != expected_secret:
             raise HTTPException(status_code=403, detail="Invalid Telegram webhook secret")
-        if ":" not in req.callback_data:
+        raw_cb = req.callback_data.strip()
+        if raw_cb.upper().startswith("EMERGENCY_STOP"):
+            return _activate_emergency_stop("Telegram 원격 비상 종료 버튼", source="TELEGRAM")
+        if ":" not in raw_cb:
             raise HTTPException(status_code=400, detail="Invalid callback_data format")
-        action, prop_id = req.callback_data.split(":", 1)
+        action, prop_id = raw_cb.split(":", 1)
         try:
             prop = orchestrator.decide_proposal(
                 proposal_id=prop_id.strip(),
@@ -910,6 +1066,48 @@ def create_app(
         except ProposalError as exc:
             raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
         return prop.model_dump(mode="json")
+
+    @app.get("/api/ops/emergency-stop")
+    def get_emergency_stop_status() -> dict[str, Any]:
+        """Return current Emergency Kill Switch status and remote token readiness."""
+        return _emergency_status_payload()
+
+    @app.post("/api/ops/emergency-stop/activate")
+    def activate_emergency_stop(req: EmergencyStopRequest | None = Body(default=None)) -> dict[str, Any]:
+        """Activate global Emergency Kill Switch from dashboard or authenticated API client."""
+        body = req or EmergencyStopRequest()
+        return _activate_emergency_stop(body.reason, body.source or "DASHBOARD")
+
+    @app.post("/api/ops/emergency-stop/resume")
+    def resume_emergency_stop(req: EmergencyResumeRequest | None = Body(default=None)) -> dict[str, Any]:
+        """Disarm global Emergency Kill Switch safely (stays in DRY-RUN)."""
+        body = req or EmergencyResumeRequest()
+        return _resume_emergency_stop(body.note, body.reactivate_agents)
+
+    @app.post("/api/ops/emergency-stop/token/rotate")
+    def rotate_emergency_remote_token() -> dict[str, Any]:
+        """Generate and encrypt a new remote Kill Switch webhook token."""
+        tok = _rotate_remote_emergency_token()
+        return {"token": tok, "remote_endpoint": "/api/ops/emergency-stop/remote"}
+
+    @app.post("/api/ops/emergency-stop/remote")
+    def trigger_remote_emergency_stop(
+        request: Request,
+        token: str = Query(default=""),
+        req: EmergencyStopRequest | None = Body(default=None),
+    ) -> dict[str, Any]:
+        """Remote Kill Switch endpoint usable with X-Emergency-Token even when PIN lock is enabled."""
+        expected = _get_remote_emergency_token()
+        provided = (
+            request.headers.get("X-Emergency-Token")
+            or token
+            or (req.token if req else "")
+            or ""
+        ).strip()
+        if not expected or not provided or not hmac.compare_digest(expected, provided):
+            raise HTTPException(status_code=403, detail="Invalid or unconfigured remote emergency token")
+        reason = (req.reason if req else "") or "원격 토큰 비상 종료 요청"
+        return _activate_emergency_stop(reason, source="REMOTE_TOKEN")
 
     # --- Ops: SQLite ZIP Backup/Restore & Optional PIN Lock ---
 
