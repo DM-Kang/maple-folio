@@ -256,10 +256,27 @@ class PaperAllTeamsReplayRequest(BaseModel):
     apply_learning: bool = True
 
 
+class PaperYearlyStressRequest(BaseModel):
+    """Payload to run multi-decade yearly historical stress test & time-decay learning."""
+
+    start_year: int = Field(default=1996, ge=1990, le=2030)
+    end_year: int = Field(default=2026, ge=1990, le=2030)
+    initial_capital_cad: float = Field(default=10000.0, gt=100.0, le=5000000.0)
+    benchmark_symbol: str = "XEQT.TO"
+    team_id: str = ""
+    team_preset_id: str = ""
+    apply_learning: bool = True
+    use_time_decay: bool = True
+
+
 class LearningToggleRequest(BaseModel):
-    """Toggle adaptive learning usage in fund manager scoring."""
+    """Toggle adaptive learning usage and configure periodic auto-learning schedule."""
 
     enabled: bool = True
+    auto_learn_enabled: bool | None = None
+    auto_learn_interval_days: int | None = Field(default=None, ge=1, le=90)
+    auto_learn_window_days: int | None = Field(default=None, ge=15, le=250)
+    auto_learn_benchmark: str | None = None
 
 
 class AICredentialsRequest(BaseModel):
@@ -373,6 +390,11 @@ def create_app(
                                     "대장 CIO 정기 인사평가 완료",
                                     f"해고된 부진 PM: {review_res.get('fired_count', 0)}명 | 신규 발굴 프리셋: {disc_name}",
                                 )
+
+                    if not ps_live.emergency_stop:
+                        learn_res = await asyncio.to_thread(paper_lab.run_scheduled_learning, False)
+                        if learn_res.get("ran"):
+                            _broadcast_event({"type": "paper_lab_updated", "updated_at": utc_now().isoformat()})
 
                     if not ps_live.emergency_stop and paper_lab.get_active_session() is not None:
                         await asyncio.to_thread(paper_lab.step_forward_session)
@@ -1099,6 +1121,28 @@ def create_app(
         _broadcast_event({"type": "paper_lab_updated", "updated_at": utc_now().isoformat()})
         return res
 
+    @app.post("/api/fund-managers/paper-test/yearly-stress-test")
+    def run_yearly_stress_test_route(
+        req: PaperYearlyStressRequest | None = Body(default=None),
+    ) -> dict[str, Any]:
+        """Run year-by-year historical stress test (e.g. 1996-2026) with optional time-decay learning."""
+        body = req or PaperYearlyStressRequest()
+        try:
+            res = paper_lab.run_yearly_stress_test(
+                start_year=body.start_year,
+                end_year=body.end_year,
+                initial_capital_cad=body.initial_capital_cad,
+                benchmark_symbol=body.benchmark_symbol,
+                team_id=body.team_id,
+                team_preset_id=body.team_preset_id,
+                apply_learning=body.apply_learning,
+                use_time_decay=body.use_time_decay,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        _broadcast_event({"type": "paper_lab_updated", "updated_at": utc_now().isoformat()})
+        return res
+
     @app.get("/api/fund-managers/paper-test/reports/{session_id}/markdown")
     def download_paper_report_markdown(session_id: str) -> Response:
         """Download completed paper test summary report as Markdown."""
@@ -1113,8 +1157,21 @@ def create_app(
 
     @app.put("/api/fund-managers/paper-test/learning")
     def toggle_paper_learning(req: LearningToggleRequest) -> dict[str, Any]:
-        """Enable or disable learned paper-test adjustments in PM scoring."""
-        return paper_lab.set_learning_enabled(req.enabled).model_dump(mode="json")
+        """Update adaptive learning toggle and periodic auto-learning schedule."""
+        return paper_lab.update_learning_settings(
+            enabled=req.enabled,
+            auto_learn_enabled=req.auto_learn_enabled,
+            auto_learn_interval_days=req.auto_learn_interval_days,
+            auto_learn_window_days=req.auto_learn_window_days,
+            auto_learn_benchmark=req.auto_learn_benchmark,
+        ).model_dump(mode="json")
+
+    @app.post("/api/fund-managers/paper-test/learning/run-now")
+    def run_scheduled_learning_now() -> dict[str, Any]:
+        """Immediately execute the scheduled recent-market replay learning cycle."""
+        res = paper_lab.run_scheduled_learning(force=True)
+        _broadcast_event({"type": "paper_lab_updated", "updated_at": utc_now().isoformat()})
+        return res
 
     @app.post("/api/fund-managers/paper-test/learning/reset")
     def reset_paper_learning() -> dict[str, Any]:

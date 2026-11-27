@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 import json
 import math
@@ -50,6 +51,35 @@ _ACTIVE_SESSIONS_KEY = "fm_paper_active_sessions"
 _HISTORY_KEY = "fm_paper_history"
 _LEARNING_KEY = "fm_learning_memory"
 _TEAM_COMPARE_KEY = "fm_paper_team_comparison"
+_YEARLY_STRESS_KEY = "fm_paper_yearly_stress"
+
+_HISTORICAL_PROXIES: dict[str, list[str]] = {
+    "VFV.TO": ["SPY"],
+    "VOO": ["SPY"],
+    "XEQT.TO": ["SPY", "XIU.TO"],
+    "QQQM": ["QQQ", "^IXIC"],
+    "XEI.TO": ["XIU.TO", "^GSPTSE"],
+    "VDY.TO": ["XIU.TO", "^GSPTSE"],
+    "ZEB.TO": ["RY.TO", "XIU.TO"],
+}
+
+_CRISIS_YEAR_LABELS: dict[int, str] = {
+    2000: "닷컴버블 정점·하락",
+    2001: "닷컴 침체·9.11",
+    2002: "IT버블 저점",
+    2003: "침체 반등장",
+    2007: "서브프라임 전조",
+    2008: "글로벌 금융위기",
+    2009: "금융위기 대반등",
+    2011: "유럽 재정위기",
+    2015: "유가급락·중국쇼크",
+    2018: "미중 무역갈등",
+    2020: "코로나 폭락·반등",
+    2022: "고금리·인플레 하락",
+    2023: "AI 반등장",
+    2024: "AI 강세장",
+    2025: "관세·변동성 장세",
+}
 
 
 class PaperTradingLab:
@@ -86,9 +116,85 @@ class PaperTradingLab:
         mem.enabled = enabled
         return self.save_learning_memory(mem)
 
+    def update_learning_settings(
+        self,
+        *,
+        enabled: bool | None = None,
+        auto_learn_enabled: bool | None = None,
+        auto_learn_interval_days: int | None = None,
+        auto_learn_window_days: int | None = None,
+        auto_learn_benchmark: str | None = None,
+    ) -> AgentLearningMemory:
+        """Update adaptive learning toggle and periodic auto-learning schedule parameters."""
+        mem = self.get_learning_memory()
+        if enabled is not None:
+            mem.enabled = enabled
+        if auto_learn_enabled is not None:
+            mem.auto_learn_enabled = auto_learn_enabled
+        if auto_learn_interval_days is not None:
+            mem.auto_learn_interval_days = max(1, min(90, int(auto_learn_interval_days)))
+        if auto_learn_window_days is not None:
+            mem.auto_learn_window_days = max(15, min(250, int(auto_learn_window_days)))
+        if auto_learn_benchmark is not None and auto_learn_benchmark.strip():
+            mem.auto_learn_benchmark = auto_learn_benchmark.strip().upper()
+        return self.save_learning_memory(mem)
+
     def reset_learning_memory(self) -> AgentLearningMemory:
-        fresh = AgentLearningMemory()
+        prev = self.get_learning_memory()
+        fresh = AgentLearningMemory(
+            enabled=prev.enabled,
+            auto_learn_enabled=prev.auto_learn_enabled,
+            auto_learn_interval_days=prev.auto_learn_interval_days,
+            auto_learn_window_days=prev.auto_learn_window_days,
+            auto_learn_benchmark=prev.auto_learn_benchmark,
+        )
         return self.save_learning_memory(fresh)
+
+    def run_scheduled_learning(self, force: bool = False) -> dict[str, Any]:
+        """Periodically run a zero-cost recent-window replay across teams to learn latest market shifts."""
+        mem = self.get_learning_memory()
+        if not force:
+            if not mem.enabled or not mem.auto_learn_enabled:
+                return {"ran": False, "reason": "disabled"}
+            if mem.last_auto_learned_at is not None:
+                elapsed = utc_now() - mem.last_auto_learned_at
+                if elapsed < timedelta(days=mem.auto_learn_interval_days):
+                    return {"ran": False, "reason": "interval_not_elapsed"}
+
+        cmp = self.run_all_teams_replay(
+            initial_capital_cad=10000.0,
+            days=mem.auto_learn_window_days,
+            benchmark_symbol=mem.auto_learn_benchmark,
+            scope="auto",
+            apply_learning=True,
+        )
+        updated_mem = self.get_learning_memory()
+        updated_mem.last_auto_learned_at = utc_now()
+        self.save_learning_memory(updated_mem)
+
+        top = (cmp.get("results") or [None])[0]
+        top_desc = (
+            f"1위: {top['team_name']} ({top['total_return_pct']:+.2f}%)"
+            if top
+            else "결과 없음"
+        )
+        self.repo.append_audit_log(
+            AuditLogEntry(
+                event_type="PAPER_SCHEDULED_AUTO_LEARN",
+                summary=(
+                    f"정기 최신 장세 자동 학습 완료 (최근 {mem.auto_learn_window_days}일 · "
+                    f"기준 {mem.auto_learn_benchmark} · {top_desc})"
+                ),
+            )
+        )
+        return {
+            "ran": True,
+            "learned_at": updated_mem.last_auto_learned_at.isoformat(),
+            "days": mem.auto_learn_window_days,
+            "benchmark": mem.auto_learn_benchmark,
+            "top_team": top,
+            "learning_memory": updated_mem.model_dump(mode="json"),
+        }
 
     def list_active_sessions(self) -> list[PaperTestSession]:
         """List all concurrently running live-forward Paper Test sessions."""
@@ -171,6 +277,15 @@ class PaperTradingLab:
         except Exception:
             return None
 
+    def get_last_yearly_stress(self) -> dict[str, Any] | None:
+        raw = self.repo.get_runtime_setting(_YEARLY_STRESS_KEY)
+        if not raw:
+            return None
+        try:
+            return json.loads(raw)
+        except Exception:
+            return None
+
     def get_overview_state(self) -> dict[str, Any]:
         active_sessions = self.list_active_sessions()
         active = active_sessions[0] if active_sessions else None
@@ -182,6 +297,7 @@ class PaperTradingLab:
             "history": [s.model_dump(mode="json") for s in history],
             "learning_memory": learning.model_dump(mode="json"),
             "last_team_comparison": self.get_last_team_comparison(),
+            "last_yearly_stress": self.get_last_yearly_stress(),
         }
 
     # === Team Cloning & Virtual Execution Helpers ===
@@ -824,6 +940,51 @@ class PaperTradingLab:
                 if len(pts) >= n_days
             }
 
+        session, rep, learned_mem = self._simulate_replay_window(
+            session_name=name.strip() or f"{n_days}일 고속 검증",
+            dates=dates,
+            aligned=aligned,
+            quote_map=quote_map,
+            bench_sym=bench_sym,
+            initial_capital_cad=initial_capital_cad,
+            team_id=team_id,
+            team_preset_id=team_preset_id,
+            apply_learning=apply_learning,
+            learning_weight=1.0,
+        )
+        self._archive_session(session)
+
+        self.repo.append_audit_log(
+            AuditLogEntry(
+                event_type="PAPER_REPLAY_COMPLETED",
+                summary=(
+                    f"{n_days}일 고속 모의투자 완료: 수익률 {rep.total_return_pct:+.2f}% "
+                    f"(알파 {rep.alpha_pct:+.2f}%), 적합도 {rep.readiness_verdict}"
+                ),
+            )
+        )
+        return {
+            "session": session.model_dump(mode="json"),
+            "report": rep.model_dump(mode="json"),
+            "learning_memory": learned_mem.model_dump(mode="json"),
+        }
+
+    def _simulate_replay_window(
+        self,
+        *,
+        session_name: str,
+        dates: list[str],
+        aligned: dict[str, list[float]],
+        quote_map: dict[str, AssetQuote],
+        bench_sym: str,
+        initial_capital_cad: float,
+        team_id: str = "",
+        team_preset_id: str = "",
+        apply_learning: bool = False,
+        learning_weight: float = 1.0,
+    ) -> tuple[PaperTestSession, PaperTestReport, AgentLearningMemory]:
+        """Simulate one historical window over aligned daily prices for a team."""
+        n_days = len(dates)
         clones, r_team_id, r_team_name, overrides = self._resolve_team_for_paper(
             initial_capital_cad, team_id=team_id, team_preset_id=team_preset_id
         )
@@ -843,10 +1004,14 @@ class PaperTradingLab:
         if desk_updates:
             desk = desk.model_copy(update=desk_updates)
         ps = self.repo.get_portfolio_settings()
-        start_dt = utc_now() - timedelta(days=n_days)
+        fallback_start = utc_now() - timedelta(days=n_days)
         bench_start = aligned[bench_sym][0] if aligned.get(bench_sym) else 34.0
-        base_name = name.strip() or f"{n_days}일 고속 검증"
-        full_name = f"[{r_team_name}] {base_name}" if r_team_id and r_team_name not in base_name else base_name
+        full_name = f"[{r_team_name}] {session_name}" if r_team_id and r_team_name not in session_name else session_name
+
+        try:
+            started_dt = datetime.strptime(dates[0][:10], "%Y-%m-%d") if dates and len(dates[0]) >= 10 else fallback_start
+        except ValueError:
+            started_dt = fallback_start
 
         session = PaperTestSession(
             name=full_name,
@@ -859,7 +1024,7 @@ class PaperTradingLab:
             initial_capital_cad=round(initial_capital_cad, 2),
             current_equity_cad=round(initial_capital_cad, 2),
             peak_equity_cad=round(initial_capital_cad, 2),
-            started_at=start_dt,
+            started_at=started_dt,
             paper_agents=clones,
         )
 
@@ -867,11 +1032,13 @@ class PaperTradingLab:
         recent_trade_days: list[int] = []
 
         for idx in range(n_days):
-            sim_dt = start_dt + timedelta(days=idx)
             date_lbl = dates[idx]
+            try:
+                sim_dt = datetime.strptime(date_lbl[:10], "%Y-%m-%d") if len(date_lbl) >= 10 else (fallback_start + timedelta(days=idx))
+            except ValueError:
+                sim_dt = fallback_start + timedelta(days=idx)
             day_prices = {sym: series[idx] for sym, series in aligned.items()}
 
-            # Synthetic rolling 1D / 20D benchmark return to evaluate daily 5-stage MarketCyclePhase
             b_now = day_prices.get(bench_sym, bench_start)
             b_prev = aligned[bench_sym][idx - 1] if idx > 0 and aligned.get(bench_sym) else b_now
             b_20 = aligned[bench_sym][max(0, idx - 20)] if aligned.get(bench_sym) else b_now
@@ -907,7 +1074,7 @@ class PaperTradingLab:
                 p_prev = aligned[sym][idx - 1] if idx > 0 else p_now
                 p_20 = aligned[sym][max(0, idx - 20)]
                 r1 = ((p_now - p_prev) / max(p_prev, 0.01)) * 100.0
-                r3m = ((p_now - p_20) / max(p_20, 0.01)) * 150.0  # annualized swing proxy
+                r3m = ((p_now - p_20) / max(p_20, 0.01)) * 150.0
                 day_quotes.append(
                     q.model_copy(
                         update={
@@ -937,12 +1104,10 @@ class PaperTradingLab:
                 ag.trades_today = 0
                 self._recalc_agent_equity(ag, day_prices, usd_cad)
 
-            # Evaluate risk / CRA-compliant trading (risk sells any day; planned buys every 5 days)
             trades_30d = sum(1 for d in recent_trade_days if (idx - d) <= 30)
             for ag in session.paper_agents:
                 if trades_30d >= desk.max_firm_trades_per_30d or ag.trades_today >= ag.max_daily_trades:
                     break
-                # 1. Check SELL triggers on held positions
                 sold = False
                 for pos in list(ag.positions):
                     rec = rec_map.get(pos.symbol)
@@ -990,7 +1155,6 @@ class PaperTradingLab:
                 if sold or (idx % 5 != 0) or trades_30d >= desk.max_firm_trades_per_30d:
                     continue
 
-                # 2. Swing BUY every 5 trading days (respecting crash buy freeze & overheat FOMO brake)
                 freeze = desk.crash_guard_enabled and sig.crash_risk_score >= desk.crash_buy_freeze_threshold
                 overheat = sig.overheat_score >= desk.overheat_fomo_threshold
                 candidates: list[tuple[float, Recommendation]] = []
@@ -1046,7 +1210,6 @@ class PaperTradingLab:
             bench_eq = round(initial_capital_cad * (b_now / max(bench_start, 0.01)), 2)
             raw_curve.append(PaperEquityPoint(label=date_lbl, equity_cad=tot_eq, benchmark_cad=bench_eq, phase=sig.phase.value))
 
-        # Downsample equity curve to <= 45 points
         step = max(1, len(raw_curve) // 45)
         idxs = list(range(0, len(raw_curve), step))
         if raw_curve and idxs[-1] != len(raw_curve) - 1:
@@ -1057,25 +1220,189 @@ class PaperTradingLab:
         session.status = PaperTestStatus.COMPLETED
 
         learned_mem, new_lessons = (
-            self.learn_from_session(session) if apply_learning else (self.get_learning_memory(), [])
+            self.learn_from_session(session, weight=learning_weight) if apply_learning else (self.get_learning_memory(), [])
         )
-        session.report = self._build_report(session, new_lessons)
-        self._archive_session(session)
+        report = self._build_report(session, new_lessons)
+        session.report = report
+        return session, report, learned_mem
 
+    def run_yearly_stress_test(
+        self,
+        start_year: int = 1996,
+        end_year: int = 2026,
+        initial_capital_cad: float = 10000.0,
+        benchmark_symbol: str = "XEQT.TO",
+        team_id: str = "",
+        team_preset_id: str = "",
+        apply_learning: bool = True,
+        use_time_decay: bool = True,
+    ) -> dict[str, Any]:
+        """Run year-by-year historical stress test (e.g., 1996-2026) with ETF proxy mapping & time-decay learning."""
+        s_yr = min(start_year, end_year)
+        e_yr = max(start_year, end_year)
+        quotes = self.orchestrator.market_provider.list_universe()
+        tradable = [q for q in quotes if q.tfsa_eligible and q.wealthsimple_tradable] or quotes
+        quote_map = {q.symbol: q for q in tradable}
+
+        bench_sym = benchmark_symbol.strip().upper() or "XEQT.TO"
+        base_syms = list({q.symbol for q in tradable[:12]} | {bench_sym, "CASH.TO"})
+        proxy_syms = {p for sym in base_syms for p in _HISTORICAL_PROXIES.get(sym, [])}
+        fetch_syms = sorted((set(base_syms) | proxy_syms | {"SPY", "QQQ", "XIU.TO", "^GSPTSE"}))
+
+        max_histories: dict[str, list[tuple[str, float]]] = {}
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            futs = {
+                sym: pool.submit(self.orchestrator.market_provider.fetch_history_closes, sym, "max")
+                for sym in fetch_syms
+            }
+            for sym, fut in futs.items():
+                try:
+                    pts = fut.result(timeout=15.0)
+                    if pts:
+                        max_histories[sym] = pts
+                except Exception:
+                    continue
+
+        by_sym_year: dict[str, dict[int, list[tuple[str, float]]]] = {}
+        for sym, pts in max_histories.items():
+            yr_map: dict[int, list[tuple[str, float]]] = {}
+            for d_str, px in pts:
+                if len(d_str) >= 4 and d_str[:4].isdigit():
+                    yr_map.setdefault(int(d_str[:4]), []).append((d_str, px))
+            by_sym_year[sym] = yr_map
+
+        def _align_series(target_dates: list[str], raw_pts: list[tuple[str, float]]) -> list[float]:
+            lookup = dict(raw_pts)
+            out: list[float] = []
+            last_px = raw_pts[0][1]
+            idx_ptr = 0
+            for dt in target_dates:
+                if dt in lookup:
+                    last_px = lookup[dt]
+                else:
+                    while idx_ptr < len(raw_pts) and raw_pts[idx_ptr][0] <= dt:
+                        last_px = raw_pts[idx_ptr][1]
+                        idx_ptr += 1
+                out.append(last_px)
+            return out
+
+        yearly_rows: list[dict[str, Any]] = []
+        compounded = 1.0
+        learned_mem = self.get_learning_memory()
+
+        for yr in range(s_yr, e_yr + 1):
+            bench_pts = by_sym_year.get(bench_sym, {}).get(yr, [])
+            bench_proxy = ""
+            if len(bench_pts) < 40:
+                for p_sym in [*_HISTORICAL_PROXIES.get(bench_sym, []), "SPY", "^GSPTSE"]:
+                    cand_pts = by_sym_year.get(p_sym, {}).get(yr, [])
+                    if len(cand_pts) >= 40:
+                        bench_pts = cand_pts
+                        bench_proxy = p_sym
+                        break
+            if len(bench_pts) < 20:
+                continue
+
+            yr_dates = [pt[0] for pt in bench_pts]
+            aligned_yr: dict[str, list[float]] = {bench_sym: [pt[1] for pt in bench_pts]}
+            proxies_used = 1 if bench_proxy else 0
+
+            for sym in base_syms:
+                if sym == bench_sym:
+                    continue
+                real_pts = by_sym_year.get(sym, {}).get(yr, [])
+                if len(real_pts) >= max(20, int(len(yr_dates) * 0.5)):
+                    aligned_yr[sym] = _align_series(yr_dates, real_pts)
+                    continue
+                matched_proxy = False
+                for p_sym in _HISTORICAL_PROXIES.get(sym, []):
+                    p_pts = by_sym_year.get(p_sym, {}).get(yr, [])
+                    if len(p_pts) >= max(20, int(len(yr_dates) * 0.5)):
+                        aligned_yr[sym] = _align_series(yr_dates, p_pts)
+                        proxies_used += 1
+                        matched_proxy = True
+                        break
+                if not matched_proxy and sym == "CASH.TO":
+                    aligned_yr[sym] = [round(50.0 * (1.0 + 0.03 * (i / max(len(yr_dates), 1))), 4) for i in range(len(yr_dates))]
+
+            decay_w = round(max(0.10, 0.85 ** (e_yr - yr)), 3) if use_time_decay else 1.0
+            session, rep, learned_mem = self._simulate_replay_window(
+                session_name=f"{yr}년 스트레스 검증",
+                dates=yr_dates,
+                aligned=aligned_yr,
+                quote_map=quote_map,
+                bench_sym=bench_sym,
+                initial_capital_cad=initial_capital_cad,
+                team_id=team_id,
+                team_preset_id=team_preset_id,
+                apply_learning=apply_learning,
+                learning_weight=decay_w,
+            )
+            compounded *= 1.0 + (rep.total_return_pct / 100.0)
+            top_syms = [s.symbol for s in (rep.symbol_summaries or [])[:3]]
+            yearly_rows.append(
+                {
+                    "year": yr,
+                    "event_label": _CRISIS_YEAR_LABELS.get(yr, "정상 장세"),
+                    "trading_days": len(yr_dates),
+                    "total_return_pct": rep.total_return_pct,
+                    "benchmark_return_pct": rep.benchmark_return_pct,
+                    "alpha_pct": rep.alpha_pct,
+                    "max_drawdown_pct": rep.max_drawdown_pct,
+                    "sharpe_ratio": rep.sharpe_ratio,
+                    "win_rate_pct": rep.win_rate_pct,
+                    "total_trades": rep.total_trades,
+                    "readiness_verdict": rep.readiness_verdict,
+                    "readiness_score": rep.readiness_score,
+                    "learning_weight": decay_w,
+                    "top_symbols": top_syms,
+                    "proxies_used": proxies_used,
+                    "bench_proxy": bench_proxy,
+                    "team_name": session.team_name,
+                }
+            )
+
+        years_tested = len(yearly_rows)
+        pos_years = sum(1 for r in yearly_rows if r["total_return_pct"] > 0)
+        beat_years = sum(1 for r in yearly_rows if r["alpha_pct"] > 0)
+        avg_ret = round(sum(r["total_return_pct"] for r in yearly_rows) / years_tested, 2) if years_tested else 0.0
+        avg_alpha = round(sum(r["alpha_pct"] for r in yearly_rows) / years_tested, 2) if years_tested else 0.0
+        worst_dd = round(max((r["max_drawdown_pct"] for r in yearly_rows), default=0.0), 2)
+        best_yr = max(yearly_rows, key=lambda r: r["total_return_pct"], default=None)
+        worst_yr = min(yearly_rows, key=lambda r: r["total_return_pct"], default=None)
+
+        stress_result = {
+            "start_year": s_yr,
+            "end_year": e_yr,
+            "years_tested": years_tested,
+            "initial_capital_cad": round(initial_capital_cad, 2),
+            "benchmark_symbol": bench_sym,
+            "team_name": yearly_rows[0]["team_name"] if yearly_rows else "전체 활성 매니저",
+            "use_time_decay": use_time_decay,
+            "positive_years": pos_years,
+            "positive_year_rate_pct": round((pos_years / years_tested) * 100.0, 1) if years_tested else 0.0,
+            "beat_benchmark_years": beat_years,
+            "avg_annual_return_pct": avg_ret,
+            "avg_alpha_pct": avg_alpha,
+            "max_drawdown_overall_pct": worst_dd,
+            "compounded_multiple": round(compounded, 2),
+            "best_year": {"year": best_yr["year"], "return_pct": best_yr["total_return_pct"]} if best_yr else None,
+            "worst_year": {"year": worst_yr["year"], "return_pct": worst_yr["total_return_pct"]} if worst_yr else None,
+            "results": yearly_rows,
+            "learning_memory": learned_mem.model_dump(mode="json"),
+            "generated_at": utc_now().isoformat(),
+        }
+        self.repo.set_runtime_setting(_YEARLY_STRESS_KEY, json.dumps(stress_result, ensure_ascii=False))
         self.repo.append_audit_log(
             AuditLogEntry(
-                event_type="PAPER_REPLAY_COMPLETED",
+                event_type="PAPER_YEARLY_STRESS_TEST",
                 summary=(
-                    f"{n_days}일 고속 모의투자 완료: 수익률 {session.report.total_return_pct:+.2f}% "
-                    f"(알파 {session.report.alpha_pct:+.2f}%), 적합도 {session.report.readiness_verdict}"
+                    f"{s_yr}~{e_yr} ({years_tested}년) 연도별 스트레스 테스트 완료 — "
+                    f"연평균 {avg_ret:+.2f}%, 플러스 연도 {pos_years}/{years_tested}년, 복리 {compounded:.2f}배"
                 ),
             )
         )
-        return {
-            "session": session.model_dump(mode="json"),
-            "report": session.report.model_dump(mode="json"),
-            "learning_memory": learned_mem.model_dump(mode="json"),
-        }
+        return stress_result
 
     def run_all_teams_replay(
         self,
@@ -1182,9 +1509,14 @@ class PaperTradingLab:
 
     # === Adaptive Learning & Report Generation ===
 
-    def learn_from_session(self, session: PaperTestSession) -> tuple[AgentLearningMemory, list[str]]:
+    def learn_from_session(
+        self,
+        session: PaperTestSession,
+        weight: float = 1.0,
+    ) -> tuple[AgentLearningMemory, list[str]]:
         """Analyze executed trades and open positions from a completed paper session and persist lessons."""
         mem = self.get_learning_memory()
+        w = max(0.05, min(1.0, float(weight)))
         sym_pnls: dict[str, list[float]] = {}
         pers_pnls: dict[str, list[float]] = {}
         phase_pnls: dict[str, list[float]] = {}
@@ -1208,14 +1540,15 @@ class PaperTradingLab:
         def _merge(bucket: dict[str, dict[str, float]], samples: dict[str, list[float]]) -> None:
             for key, vals in samples.items():
                 cur = bucket.get(key, {"count": 0.0, "wins": 0.0, "avg_pnl_pct": 0.0})
-                prev_n = cur["count"]
-                new_n = prev_n + len(vals)
-                wins = cur["wins"] + sum(1 for v in vals if v > 0)
-                total_sum = cur["avg_pnl_pct"] * prev_n + sum(vals)
-                avg_v = total_sum / max(new_n, 1.0)
+                prev_n = float(cur["count"])
+                add_n = len(vals) * w
+                new_n = prev_n + add_n
+                wins = float(cur["wins"]) + sum(w for v in vals if v > 0)
+                total_sum = float(cur["avg_pnl_pct"]) * prev_n + sum(vals) * w
+                avg_v = total_sum / max(new_n, 1e-6)
                 bucket[key] = {
-                    "count": round(new_n, 0),
-                    "wins": round(wins, 0),
+                    "count": round(new_n, 2),
+                    "wins": round(wins, 2),
                     "avg_pnl_pct": round(avg_v, 2),
                 }
 

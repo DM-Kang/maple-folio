@@ -488,6 +488,9 @@
             <div class="form-field"><label>모의 초기 자본 (CAD)</label><input id="paperCapital" type="number" step="500" min="500" value="10000" /></div>
             <div class="form-field"><label>비교 벤치마크</label><select id="paperBenchmark"><option value="XEQT.TO">XEQT.TO</option><option value="VFV.TO">VFV.TO</option></select></div>
             <div class="form-field"><label>고속 검증 기간</label><select id="paperDays"><option value="30">최근 30 거래일</option><option value="60" selected>최근 60 거래일</option><option value="90">최근 90 거래일</option><option value="180">최근 180 거래일 (약 9개월)</option><option value="250">최근 250 거래일 (1년)</option></select></div>
+            <div class="form-field"><label>연도별 스트레스 시작연도</label><input id="paperStartYear" type="number" min="1990" max="2026" value="1996" /></div>
+            <div class="form-field"><label>연도별 스트레스 종료연도</label><input id="paperEndYear" type="number" min="1990" max="2026" value="2026" /></div>
+            <div class="form-field"><label>최근 연도 가중 학습 (Time-Decay)</label><select id="paperTimeDecay"><option value="true" selected>활성 (최근 연도 가중)</option><option value="false">비활성 (전 연도 동일)</option></select></div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
             <button id="paperStartBtn" class="approve" onclick="startPaperTest()">+ 선택 팀 실시간 모의투자 시작</button>
@@ -498,11 +501,13 @@
             <button class="primary" onclick="runPaperReplay()">선택 팀 고속 검증 (즉시 리포트)</button>
             <button class="approve" onclick="runAllTeamsPaperReplay('auto')">운용 중인 모든 팀 일괄 비교</button>
             <button onclick="runAllTeamsPaperReplay('presets')">5개 팀 프리셋 전체 비교 테스트</button>
+            <button class="primary" onclick="runYearlyStressTest()">30년 연도별 스트레스 테스트 &amp; 학습</button>
           </div>
           <div id="paperActiveBar" style="display:flex;gap:8px;flex-wrap:wrap;font-size:12px;"></div>
         </div>
 
         <div id="paperTeamCompareBox" style="margin-bottom:14px;"></div>
+        <div id="paperYearlyStressBox" style="margin-bottom:14px;"></div>
 
         <div class="two-col">
           <div class="card">
@@ -520,6 +525,14 @@
                 <select id="paperLearningToggle" onchange="togglePaperLearning()"><option value="true">학습 반영 활성</option><option value="false">학습 비활성</option></select>
                 <button onclick="resetPaperLearning()">학습 초기화</button>
               </div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px;padding:7px;background:#0d1422;border:1px solid var(--border);border-radius:8px;font-size:11.5px;">
+              <span style="color:var(--muted);">정기 최신 장세 자동학습:</span>
+              <select id="paperAutoLearnEnabled" style="width:auto;"><option value="true">자동 스케줄 활성</option><option value="false">비활성</option></select>
+              <select id="paperAutoLearnInterval" style="width:auto;"><option value="7">7일마다 (주 1회)</option><option value="14">14일마다 (격주)</option><option value="30">30일마다 (월 1회)</option></select>
+              <select id="paperAutoLearnWindow" style="width:auto;"><option value="30">최근 30일 학습</option><option value="60">최근 60일 학습</option><option value="90">최근 90일 학습</option></select>
+              <button class="primary" style="padding:4px 8px;" onclick="savePaperLearningSettings()">스케줄 저장</button>
+              <button style="padding:4px 8px;" onclick="runScheduledLearningNow()">지금 1회 실행</button>
             </div>
             <div id="paperLearningBox" style="font-size:12.5px;color:var(--muted);margin-bottom:10px;"></div>
             <h4 style="margin:8px 0 6px;font-size:13px;color:var(--muted);">완료된 테스트 리포트 목록</h4>
@@ -1682,12 +1695,17 @@
         document.getElementById('paperActiveBar').innerHTML = '<span style="color:var(--muted);">실제 돈·주문 큐와 완전히 분리된 샌드박스에서 여러 팀의 실시간 모의투자 세션을 동시에 실행하고 성과를 비교·학습할 수 있습니다.</span>';
       }
 
-      document.getElementById('paperLearningToggle').value = String(mem.enabled ?? true);
+      setFieldValueSafe('paperLearningToggle', String(mem.enabled ?? true));
+      setFieldValueSafe('paperAutoLearnEnabled', String(mem.auto_learn_enabled ?? true));
+      setFieldValueSafe('paperAutoLearnInterval', String(mem.auto_learn_interval_days ?? 7));
+      setFieldValueSafe('paperAutoLearnWindow', String(mem.auto_learn_window_days ?? 60));
       const adjEntries = Object.entries(mem.symbol_score_adjustments || {});
+      const lastAutoTxt = mem.last_auto_learned_at ? new Date(mem.last_auto_learned_at).toLocaleString('ko-KR') : '아직 실행 안 됨';
       document.getElementById('paperLearningBox').innerHTML = `
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
           <span class="badge blue">학습 세션: ${mem.sessions_learned || 0}회</span>
           <span class="badge blue">분석 거래/포지션: ${mem.total_trades_analyzed || 0}건</span>
+          <span class="badge ${mem.auto_learn_enabled ? 'green' : 'amber'}">정기 자동학습: ${lastAutoTxt}</span>
           ${adjEntries.map(([sym, adj]) => `<span class="badge ${adj >= 0 ? 'green' : 'red'}">${sym}: ${adj >= 0 ? '+' : ''}${adj}점</span>`).join('')}
         </div>
         ${(mem.lessons || []).length ? `<ul style="margin:4px 0 0;padding-left:18px;color:#cbd5e1;">${mem.lessons.slice(0, 5).map(l => `<li>${l}</li>`).join('')}</ul>` : '<div>아직 누적된 학습 교훈이 없습니다.</div>'}
@@ -1756,6 +1774,68 @@
             </div>`;
         } else {
           cmpBox.innerHTML = '';
+        }
+      }
+
+      const ys = data.last_yearly_stress;
+      const ysBox = document.getElementById('paperYearlyStressBox');
+      if (ysBox) {
+        if (ys && Array.isArray(ys.results) && ys.results.length) {
+          ysBox.innerHTML = `
+            <div class="card" style="border-left:3px solid var(--blue);">
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+                <strong style="font-size:13.5px;">${ys.start_year}~${ys.end_year} (${ys.years_tested}년) 연도별 스트레스 테스트 — ${ys.team_name}</strong>
+                <span class="badge blue">${ys.use_time_decay ? '최근 연도 가중 학습 적용' : '전 연도 동일 가중 학습'}</span>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+                <span class="badge ${ys.avg_annual_return_pct >= 0 ? 'green' : 'red'}">연평균 수익률: ${ys.avg_annual_return_pct >= 0 ? '+' : ''}${ys.avg_annual_return_pct}%</span>
+                <span class="badge ${ys.avg_alpha_pct >= 0 ? 'green' : 'amber'}">연평균 알파: ${ys.avg_alpha_pct >= 0 ? '+' : ''}${ys.avg_alpha_pct}%</span>
+                <span class="badge green">플러스 연도: ${ys.positive_years}/${ys.years_tested}년 (${ys.positive_year_rate_pct}%)</span>
+                <span class="badge blue">벤치마크 초과: ${ys.beat_benchmark_years}/${ys.years_tested}년</span>
+                <span class="badge amber">역대 최악 MDD: -${ys.max_drawdown_overall_pct}%</span>
+                <span class="badge blue">복리 성장: ${ys.compounded_multiple}배</span>
+                ${ys.best_year ? `<span class="badge green">최고: ${ys.best_year.year}년 (${ys.best_year.return_pct >= 0 ? '+' : ''}${ys.best_year.return_pct}%)</span>` : ''}
+                ${ys.worst_year ? `<span class="badge red">최악: ${ys.worst_year.year}년 (${ys.worst_year.return_pct >= 0 ? '+' : ''}${ys.worst_year.return_pct}%)</span>` : ''}
+              </div>
+              <div style="max-height:320px;overflow:auto;">
+                <table style="width:100%;border-collapse:collapse;font-size:11.5px;">
+                  <thead>
+                    <tr style="text-align:left;border-bottom:1px solid var(--border);color:var(--muted);">
+                      <th style="padding:5px;">연도 (장세)</th>
+                      <th style="padding:5px;">거래일</th>
+                      <th style="padding:5px;">수익률</th>
+                      <th style="padding:5px;">벤치마크</th>
+                      <th style="padding:5px;">알파</th>
+                      <th style="padding:5px;">MDD</th>
+                      <th style="padding:5px;">샤프</th>
+                      <th style="padding:5px;">거래</th>
+                      <th style="padding:5px;">주요 종목</th>
+                      <th style="padding:5px;">적합도</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${ys.results.slice().reverse().map(y => {
+                      const vCls = y.readiness_verdict === 'READY' ? 'green' : y.readiness_verdict === 'CAUTION' ? 'amber' : 'red';
+                      return `
+                        <tr style="border-bottom:1px solid var(--border);">
+                          <td style="padding:5px;"><strong>${y.year}</strong> <span style="color:var(--muted);">(${y.event_label})</span></td>
+                          <td style="padding:5px;">${y.trading_days}일</td>
+                          <td style="padding:5px;color:${y.total_return_pct >= 0 ? '#86efac' : '#fca5a5'};">${y.total_return_pct >= 0 ? '+' : ''}${y.total_return_pct}%</td>
+                          <td style="padding:5px;">${y.benchmark_return_pct >= 0 ? '+' : ''}${y.benchmark_return_pct}%</td>
+                          <td style="padding:5px;color:${y.alpha_pct >= 0 ? '#86efac' : '#fca5a5'};">${y.alpha_pct >= 0 ? '+' : ''}${y.alpha_pct}%</td>
+                          <td style="padding:5px;">-${y.max_drawdown_pct}%</td>
+                          <td style="padding:5px;">${y.sharpe_ratio}</td>
+                          <td style="padding:5px;">${y.total_trades}건</td>
+                          <td style="padding:5px;color:var(--muted);">${(y.top_symbols || []).join(', ') || '-'}</td>
+                          <td style="padding:5px;"><span class="badge ${vCls}">${y.readiness_verdict} (${y.readiness_score})</span></td>
+                        </tr>`;
+                    }).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>`;
+        } else {
+          ysBox.innerHTML = '';
         }
       }
 
@@ -2022,11 +2102,56 @@
       await Promise.all([loadPaperLab(), loadAudit()]);
     }
 
+    async function runYearlyStressTest() {
+      const tgt = _parsePaperTargetTeam();
+      const startYr = Number(document.getElementById('paperStartYear')?.value) || 1996;
+      const endYr = Number(document.getElementById('paperEndYear')?.value) || 2026;
+      const useDecay = (document.getElementById('paperTimeDecay')?.value || 'true') === 'true';
+      showToast(`${startYr}~${endYr}년 연도별 30년 스트레스 테스트 및 학습 실행 중...`);
+      const res = await api('/api/fund-managers/paper-test/yearly-stress-test', {
+        method: 'POST',
+        body: JSON.stringify({
+          start_year: startYr,
+          end_year: endYr,
+          initial_capital_cad: Number(document.getElementById('paperCapital').value) || 10000,
+          benchmark_symbol: document.getElementById('paperBenchmark').value,
+          apply_learning: true,
+          use_time_decay: useDecay,
+          ...tgt,
+        }),
+      });
+      showToast(`${res.start_year}~${res.end_year}년 (${res.years_tested}개년) 검증 완료! 연평균 ${res.avg_annual_return_pct >= 0 ? '+' : ''}${res.avg_annual_return_pct}% · 복리 ${res.compounded_multiple}배`);
+      await Promise.all([loadPaperLab(), loadAudit()]);
+    }
+
     async function togglePaperLearning() {
       const enabled = document.getElementById('paperLearningToggle').value === 'true';
       await api('/api/fund-managers/paper-test/learning', { method: 'PUT', body: JSON.stringify({ enabled }) });
+      clearFormDrafts(['paperLearningToggle']);
       showToast(enabled ? '모의투자 학습 메모리를 실제 판단에 반영합니다.' : '모의투자 학습 반영을 일시 중지했습니다.');
       await loadPaperLab();
+    }
+
+    async function savePaperLearningSettings() {
+      const payload = {
+        enabled: document.getElementById('paperLearningToggle').value === 'true',
+        auto_learn_enabled: document.getElementById('paperAutoLearnEnabled').value === 'true',
+        auto_learn_interval_days: Number(document.getElementById('paperAutoLearnInterval').value) || 7,
+        auto_learn_window_days: Number(document.getElementById('paperAutoLearnWindow').value) || 60,
+        auto_learn_benchmark: document.getElementById('paperBenchmark').value || 'XEQT.TO',
+      };
+      await api('/api/fund-managers/paper-test/learning', { method: 'PUT', body: JSON.stringify(payload) });
+      clearFormDrafts(['paperLearningToggle', 'paperAutoLearnEnabled', 'paperAutoLearnInterval', 'paperAutoLearnWindow']);
+      showToast(`정기 자동학습 스케줄 저장 완료 (${payload.auto_learn_enabled ? `${payload.auto_learn_interval_days}일마다 최근 ${payload.auto_learn_window_days}일 학습` : '비활성'}).`);
+      await loadPaperLab();
+    }
+
+    async function runScheduledLearningNow() {
+      showToast('최신 장세 정기 자동학습을 즉시 실행 중...');
+      const res = await api('/api/fund-managers/paper-test/learning/run-now', { method: 'POST' });
+      const top = res.top_team;
+      showToast(top ? `정기 학습 완료 (1위: ${top.team_name} ${top.total_return_pct >= 0 ? '+' : ''}${top.total_return_pct}%)` : '정기 학습 완료');
+      await Promise.all([loadPaperLab(), loadAudit()]);
     }
 
     async function resetPaperLearning() {

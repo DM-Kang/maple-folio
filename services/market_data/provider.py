@@ -384,11 +384,13 @@ class MarketDataProvider:
         self._http_client = http_client
         self.repo = repo
         self._quote_cache: dict[str, tuple[float, dict[str, float]]] = {}
+        self._history_cache: dict[tuple[str, str], tuple[float, list[tuple[str, float]]]] = {}
         self.last_data_source: str = "BASELINE"
 
     def clear_cache(self) -> None:
         """Clear in-memory Yahoo Finance quote cache."""
         self._quote_cache.clear()
+        self._history_cache.clear()
 
     def _fetch_yahoo_chart(self, symbol: str) -> dict[str, float] | None:
         """Fetch 3-month daily chart from Yahoo Finance v8 API and compute live metrics."""
@@ -655,13 +657,26 @@ class MarketDataProvider:
     def fetch_history_closes(self, symbol: str, range_str: str = "1y") -> list[tuple[str, float]]:
         """Return [(YYYY-MM-DD, close)] historical prices from Yahoo v8 or synthetic fallback."""
         clean_sym = symbol.strip().upper()
+        cache_key = (clean_sym, range_str)
+        now_ts = time.monotonic()
+        cached_hist = self._history_cache.get(cache_key)
+        if cached_hist and (now_ts - cached_hist[0]) < 600.0:
+            return cached_hist[1]
+
+        timeout_s = 12.0 if range_str == "max" else 6.0
         if self.settings.live_market_data:
-            url = self._YAHOO_CHART_URL.format(symbol=clean_sym, range_str=range_str)
+            if range_str == "max":
+                url = (
+                    f"https://query1.finance.yahoo.com/v8/finance/chart/{clean_sym}"
+                    f"?period1=631152000&period2={int(time.time())}&interval=1d"
+                )
+            else:
+                url = self._YAHOO_CHART_URL.format(symbol=clean_sym, range_str=range_str)
             try:
                 if self._http_client is not None:
-                    resp = self._http_client.get(url, headers=self._HEADERS, timeout=6.0)
+                    resp = self._http_client.get(url, headers=self._HEADERS, timeout=timeout_s)
                 else:
-                    with httpx.Client(timeout=6.0, follow_redirects=True) as client:
+                    with httpx.Client(timeout=timeout_s, follow_redirects=True) as client:
                         resp = client.get(url, headers=self._HEADERS)
                 if resp.status_code == 200:
                     res = (resp.json().get("chart", {}).get("result") or [None])[0]
@@ -674,6 +689,7 @@ class MarketDataProvider:
                                 dt_str = datetime.fromtimestamp(int(ts), tz=timezone.utc).strftime("%Y-%m-%d")
                                 series.append((dt_str, round(float(cl), 4)))
                         if len(series) >= 10:
+                            self._history_cache[cache_key] = (now_ts, series)
                             return series
             except Exception:
                 pass
@@ -683,13 +699,37 @@ class MarketDataProvider:
         base_price = q.price if q else 100.0
         drift = ((q.change_pct_3m / 100.0) / 63.0) if q else 0.0003
         vol = ((q.volatility_pct / 100.0) / math.sqrt(252.0)) if q else 0.01
+        seed_offset = sum(ord(ch) for ch in clean_sym) % 17
+
+        if range_str == "max":
+            from datetime import date, timedelta
+            cur_d = date(1996, 1, 2)
+            end_d = date(2026, 11, 27)
+            dates_list: list[date] = []
+            while cur_d <= end_d:
+                if cur_d.weekday() < 5:
+                    dates_list.append(cur_d)
+                cur_d += timedelta(days=1)
+            crisis_years = {2000: -0.0006, 2001: -0.0005, 2002: -0.0008, 2008: -0.0016, 2020: -0.0004, 2022: -0.0007}
+            out_max: list[tuple[str, float]] = []
+            p = max(1.0, base_price * 0.22)
+            for idx, d_obj in enumerate(dates_list):
+                yr_drift = crisis_years.get(d_obj.year, drift if clean_sym != "CASH.TO" else 0.00012)
+                if clean_sym == "CASH.TO":
+                    yr_drift = 0.00012
+                wave = math.sin((idx + seed_offset) * 0.21) * vol * (0.15 if clean_sym == "CASH.TO" else 0.85)
+                p = max(0.5, p * (1.0 + yr_drift + wave))
+                out_max.append((d_obj.isoformat(), round(p, 4)))
+            self._history_cache[cache_key] = (now_ts, out_max)
+            return out_max
+
         days = 63 if range_str == "3mo" else 252
         out: list[tuple[str, float]] = []
         p = max(1.0, base_price / ((1.0 + drift) ** days))
-        seed_offset = sum(ord(ch) for ch in clean_sym) % 17
         for i in range(days):
             wave = math.sin((i + seed_offset) * 0.27) * vol * 0.85
             p = max(0.5, p * (1.0 + drift + wave))
             day_num = i + 1
             out.append((f"D{day_num:03d}", round(p, 4)))
+        self._history_cache[cache_key] = (now_ts, out)
         return out

@@ -243,6 +243,88 @@ class PaperTestLabTests(unittest.TestCase):
             self.assertEqual(ov3["active_sessions"], [])
             self.assertIsNone(ov3["active_session"])
 
+    def test_yearly_stress_test_with_time_decay_learning(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            cfg = Settings(MAPLE_HOME=home, MAPLE_DRY_RUN=True, MAPLE_LIVE_MARKET_DATA=False)
+            repo = InvestmentRepository(db_path=home / "paper_yearly.db", settings=cfg)
+            app = create_app(settings=cfg, repo=repo)
+            client = TestClient(app)
+
+            res = client.post(
+                "/api/fund-managers/paper-test/yearly-stress-test",
+                json={
+                    "start_year": 2018,
+                    "end_year": 2022,
+                    "initial_capital_cad": 10000,
+                    "benchmark_symbol": "XEQT.TO",
+                    "team_preset_id": "balanced_core",
+                    "apply_learning": True,
+                    "use_time_decay": True,
+                },
+            )
+            self.assertEqual(res.status_code, 200)
+            data = res.json()
+            self.assertEqual(data["years_tested"], 5)
+            self.assertEqual([r["year"] for r in data["results"]], [2018, 2019, 2020, 2021, 2022])
+            self.assertTrue(data["use_time_decay"])
+            self.assertEqual(data["learning_memory"]["sessions_learned"], 5)
+            # Time-decay weights increase monotonically toward end_year
+            weights = [r["learning_weight"] for r in data["results"]]
+            self.assertEqual(weights, sorted(weights))
+            self.assertEqual(weights[-1], 1.0)
+            # Persisted in paper-test overview state
+            ov = client.get("/api/fund-managers/paper-test").json()
+            self.assertEqual(ov["last_yearly_stress"]["years_tested"], 5)
+
+    def test_scheduled_periodic_auto_learning_respects_interval(self) -> None:
+        from datetime import timedelta
+        from services.api.orchestrator import InvestmentOrchestrator
+        from services.fund_managers.engine import FundManagerEngine
+        from services.fund_managers.paper_lab import PaperTradingLab
+        from shared.schemas import utc_now
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            cfg = Settings(MAPLE_HOME=home, MAPLE_DRY_RUN=True, MAPLE_LIVE_MARKET_DATA=False)
+            repo = InvestmentRepository(db_path=home / "paper_sched.db", settings=cfg)
+            app = create_app(settings=cfg, repo=repo)
+            client = TestClient(app)
+
+            # Configure weekly auto-learning (7d interval, 30d window) via API
+            upd = client.put(
+                "/api/fund-managers/paper-test/learning",
+                json={
+                    "enabled": True,
+                    "auto_learn_enabled": True,
+                    "auto_learn_interval_days": 7,
+                    "auto_learn_window_days": 30,
+                    "auto_learn_benchmark": "XEQT.TO",
+                },
+            )
+            self.assertEqual(upd.status_code, 200)
+            self.assertEqual(upd.json()["auto_learn_interval_days"], 7)
+
+            # Manual immediate trigger runs cleanly and stamps last_auto_learned_at
+            now_res = client.post("/api/fund-managers/paper-test/learning/run-now")
+            self.assertEqual(now_res.status_code, 200)
+            self.assertTrue(now_res.json()["ran"])
+            self.assertTrue(now_res.json()["learning_memory"]["last_auto_learned_at"])
+
+            # Non-forced call right afterward skips because 7-day interval has not elapsed
+            orch = InvestmentOrchestrator(repo=repo, settings=cfg)
+            lab = PaperTradingLab(repo=repo, orchestrator=orch, fm_engine=FundManagerEngine(repo=repo, orchestrator=orch))
+            skipped = lab.run_scheduled_learning(force=False)
+            self.assertFalse(skipped["ran"])
+            self.assertEqual(skipped["reason"], "interval_not_elapsed")
+
+            # Rewind last_auto_learned_at by 8 days -> next non-forced scheduler check runs automatically
+            mem = lab.get_learning_memory()
+            mem.last_auto_learned_at = utc_now() - timedelta(days=8)
+            lab.save_learning_memory(mem)
+            ran_due = lab.run_scheduled_learning(force=False)
+            self.assertTrue(ran_due["ran"])
+
 
 if __name__ == "__main__":
     unittest.main()

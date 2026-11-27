@@ -789,6 +789,11 @@ class AgentLearningMemory(BaseModel):
     """Persistent adaptive learning state accumulated from paper test sessions."""
 
     enabled: bool = True
+    auto_learn_enabled: bool = True
+    auto_learn_interval_days: int = Field(default=7, ge=1, le=90)
+    auto_learn_window_days: int = Field(default=60, ge=15, le=250)
+    auto_learn_benchmark: str = "XEQT.TO"
+    last_auto_learned_at: datetime | None = None
     sessions_learned: int = 0
     total_trades_analyzed: int = 0
     symbol_stats: dict[str, dict[str, float]] = Field(default_factory=dict)
