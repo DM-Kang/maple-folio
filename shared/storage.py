@@ -482,10 +482,13 @@ class InvestmentRepository:
         credentials: dict[str, Any] | None = None,
         metadata: dict[str, Any] | None = None,
         live_enabled: bool | None = None,
+        clear_keys: set[str] | None = None,
     ) -> dict[str, Any]:
         """Store encrypted broker credentials and non-secret metadata."""
         existing = self.get_broker_connection(broker, include_secrets=True)
         merged_creds = dict(existing.get("credentials", {})) if existing else {}
+        for ck in clear_keys or ():
+            merged_creds.pop(ck, None)
         if credentials:
             for k, v in credentials.items():
                 if v is not None and v != "":

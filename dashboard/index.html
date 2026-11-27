@@ -321,6 +321,26 @@
 
         <div id="aiModelSyncStatus" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;"></div>
 
+        <div class="card" style="margin-bottom:14px;border-left:3px solid var(--green);">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+            <div>
+              <strong style="font-size:14px;">AI API 키 설정 (Gemini · OpenAI · Anthropic · Ollama — 암호화 저장 · 재시작 불필요)</strong>
+              <div id="aiCredBadges" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;"></div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="font-size:12px;color:#7dd3fc;align-self:center;margin-right:4px;">Gemini 키 발급 ↗</a>
+              <button onclick="clearAiKey('gemini')">Gemini 키 삭제</button>
+              <button class="primary" onclick="saveAiCredentials()">암호화 저장 &amp; 즉시 모델 동기화</button>
+            </div>
+          </div>
+          <div class="form-grid">
+            <div class="form-field"><label>Gemini API Key</label><input id="aiGeminiKey" type="password" placeholder="AIza... (변경 시에만 입력)" /></div>
+            <div class="form-field"><label>OpenAI API Key</label><input id="aiOpenaiKey" type="password" placeholder="sk-... (선택)" /></div>
+            <div class="form-field"><label>Anthropic API Key</label><input id="aiAnthropicKey" type="password" placeholder="sk-ant-... (선택)" /></div>
+            <div class="form-field"><label>Ollama URL (로컬 LLM)</label><input id="aiOllamaUrl" type="text" placeholder="http://host.docker.internal:11434" /></div>
+          </div>
+        </div>
+
         <div class="macro-box" style="margin-bottom:12px;">
           <strong>기관형 6단계 파이프라인:</strong>
           1. 리서치 애널리스트(강세/약세 토론) → 2. 부하 PM 발의 → 3. 대장 CIO 승인 → 4. 독립 리스크(X-Ray VETO) → 5. TFSA 준법감시(VETO) → 6. 실행 트레이더 집행
@@ -931,9 +951,8 @@
       if (current && models.includes(current)) modelSel.value = current;
     }
 
-    async function syncAiModels(force = false) {
-      const data = await api(`/api/ai/models?force=${force ? 'true' : 'false'}`);
-      AI_PROVIDER_CATALOG = data.providers || [];
+    function applySyncedCatalog(providers) {
+      AI_PROVIDER_CATALOG = providers || [];
       document.getElementById('aiModelSyncStatus').innerHTML = AI_PROVIDER_CATALOG.map(p => {
         const cls = p.status === 'synced' ? 'green' : p.status === 'not_configured' ? 'blue' : 'amber';
         return `<span class="badge ${cls}">${p.provider.toUpperCase()}: ${p.status} (${p.models.length})</span>`;
@@ -944,7 +963,53 @@
       populateModelOptions('agtProvider', 'agtModel', document.getElementById('agtModel').value || '');
       populateProviderSelect('deskAnalystProvider', FM_STATE?.desk?.research_analyst?.ai_provider || 'deterministic');
       populateModelOptions('deskAnalystProvider', 'deskAnalystModel', FM_STATE?.desk?.research_analyst?.ai_model || '');
+    }
+
+    async function syncAiModels(force = false) {
+      const data = await api(`/api/ai/models?force=${force ? 'true' : 'false'}`);
+      applySyncedCatalog(data.providers || []);
       if (force) showToast('실시간 AI 모델 동기화를 완료했습니다.');
+    }
+
+    function renderAiCredStatus(c) {
+      document.getElementById('aiOllamaUrl').value = c.ollama_base_url || '';
+      document.getElementById('aiCredBadges').innerHTML = `
+        <span class="badge ${c.gemini_api_key_set ? 'green' : 'amber'}">Gemini: ${c.gemini_api_key_set ? '키 저장됨' : '미설정'}</span>
+        <span class="badge ${c.openai_api_key_set ? 'green' : 'blue'}">OpenAI: ${c.openai_api_key_set ? '키 저장됨' : '미설정'}</span>
+        <span class="badge ${c.anthropic_api_key_set ? 'green' : 'blue'}">Anthropic: ${c.anthropic_api_key_set ? '키 저장됨' : '미설정'}</span>
+      `;
+    }
+
+    async function loadAiCredentials() {
+      const c = await api('/api/ai/credentials');
+      renderAiCredStatus(c);
+    }
+
+    async function saveAiCredentials() {
+      const payload = {
+        gemini_api_key: document.getElementById('aiGeminiKey').value,
+        openai_api_key: document.getElementById('aiOpenaiKey').value,
+        anthropic_api_key: document.getElementById('aiAnthropicKey').value,
+        ollama_base_url: document.getElementById('aiOllamaUrl').value,
+      };
+      const res = await api('/api/ai/credentials', { method: 'PUT', body: JSON.stringify(payload) });
+      document.getElementById('aiGeminiKey').value = '';
+      document.getElementById('aiOpenaiKey').value = '';
+      document.getElementById('aiAnthropicKey').value = '';
+      renderAiCredStatus(res.credentials || {});
+      applySyncedCatalog(res.providers || []);
+      showToast('AI API 키를 암호화 저장하고 모델 목록을 즉시 동기화했습니다.');
+    }
+
+    async function clearAiKey(which) {
+      if (!confirm(`${which.toUpperCase()} API 키를 삭제하시겠습니까?`)) return;
+      const res = await api('/api/ai/credentials', {
+        method: 'PUT',
+        body: JSON.stringify({ [`clear_${which}`]: true }),
+      });
+      renderAiCredStatus(res.credentials || {});
+      applySyncedCatalog(res.providers || []);
+      showToast(`${which.toUpperCase()} API 키를 삭제했습니다.`);
     }
 
     async function loadFundManagers() {
@@ -1742,7 +1807,7 @@
     async function bootstrapAll() {
       await Promise.all([
         loadEmergencyStatus(), loadMarket(), loadRecommendations(), loadPortfolio(), loadProposals(),
-        loadAudit(), loadSettings(), loadConnections(), loadNotifications(),
+        loadAudit(), loadSettings(), loadConnections(), loadNotifications(), loadAiCredentials(),
         loadDividendsAndLedger(), saveAndPreviewRebalance(), runBacktestAndMc(),
         syncAiModels(false).then(() => Promise.all([loadFundManagers(), loadPaperLab()])),
       ]);

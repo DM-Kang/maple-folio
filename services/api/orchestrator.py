@@ -25,6 +25,7 @@ from services.broker.wealthsimple import WealthsimpleBrokerAdapter
 from services.guardrails.tfsa import TFSAGuardrailEvaluator
 from services.market_data.news import NewsDigestService
 from services.market_data.provider import MarketDataProvider
+from services.recommender.llm_analyst import LLMAnalyst
 from services.recommender.scorer import RecommendationEngine
 
 
@@ -66,8 +67,9 @@ class InvestmentOrchestrator:
         self.settings = settings or get_settings()
         self.repo = repo or InvestmentRepository(settings=self.settings)
         self.market_provider = MarketDataProvider(self.settings, repo=self.repo)
-        self.news_service = NewsDigestService(self.market_provider, self.settings)
-        self.scorer = RecommendationEngine(settings=self.settings)
+        analyst = LLMAnalyst(settings=self.settings, repo=self.repo)
+        self.news_service = NewsDigestService(self.market_provider, self.settings, analyst=analyst)
+        self.scorer = RecommendationEngine(analyst=analyst, settings=self.settings)
         self.guardrails = TFSAGuardrailEvaluator()
         self.broker = WealthsimpleBrokerAdapter(self.repo, self.market_provider, self.settings)
         self.connections = self.broker.connections

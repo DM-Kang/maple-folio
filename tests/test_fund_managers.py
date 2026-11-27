@@ -437,6 +437,48 @@ class FundManagerTests(unittest.TestCase):
             agent.ai_model = "gemini-2.5-flash"
             self.assertIsNone(fm3.decide_for_agent(agent, overview, recs, overview.usd_cad_rate))
 
+    def test_dashboard_ai_credentials_encrypt_save_and_live_sync(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if "generativelanguage.googleapis.com" in url and "key=AIza-dashboard-secret" in url:
+                return httpx.Response(
+                    200,
+                    json={
+                        "models": [
+                            {"name": "models/gemini-2.5-pro", "supportedGenerationMethods": ["generateContent"]},
+                            {"name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"]},
+                        ]
+                    },
+                )
+            return httpx.Response(401)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            cfg = Settings(MAPLE_HOME=home, MAPLE_DRY_RUN=True, MAPLE_LIVE_MARKET_DATA=False, MAPLE_ALLOW_HOST_OLLAMA=False)
+            repo = InvestmentRepository(db_path=home / "ai_creds.db", settings=cfg)
+            mock_reg = AIModelRegistry(settings=cfg, http_client=httpx.Client(transport=httpx.MockTransport(handler)), repo=repo)
+            app = create_app(settings=cfg, repo=repo, model_registry=mock_reg)
+            client = TestClient(app)
+
+            # Initially not configured
+            init_c = client.get("/api/ai/credentials").json()
+            self.assertFalse(init_c["gemini_api_key_set"])
+
+            # Save key via dashboard API -> encrypted, sanitized in response, and immediately synced!
+            put_res = client.put("/api/ai/credentials", json={"gemini_api_key": "AIza-dashboard-secret"})
+            self.assertEqual(put_res.status_code, 200)
+            body = put_res.json()
+            self.assertTrue(body["credentials"]["gemini_api_key_set"])
+            self.assertNotIn("AIza-dashboard-secret", put_res.text)
+            gem = next(p for p in body["providers"] if p["provider"] == "gemini")
+            self.assertEqual(gem["status"], "synced")
+            self.assertEqual(gem["models"], ["gemini-2.5-flash", "gemini-2.5-pro"])
+
+            # Clear Gemini key
+            clr = client.put("/api/ai/credentials", json={"clear_gemini": True})
+            self.assertEqual(clr.status_code, 200)
+            self.assertFalse(clr.json()["credentials"]["gemini_api_key_set"])
+
 
 if __name__ == "__main__":
     unittest.main()

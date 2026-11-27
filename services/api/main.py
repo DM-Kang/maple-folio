@@ -230,6 +230,18 @@ class LearningToggleRequest(BaseModel):
     enabled: bool = True
 
 
+class AICredentialsRequest(BaseModel):
+    """Encrypted AI provider API keys & Ollama endpoint settings from dashboard."""
+
+    gemini_api_key: str = ""
+    openai_api_key: str = ""
+    anthropic_api_key: str = ""
+    ollama_base_url: str = ""
+    clear_gemini: bool = False
+    clear_openai: bool = False
+    clear_anthropic: bool = False
+
+
 def create_app(
     settings: Settings | None = None,
     repo: InvestmentRepository | None = None,
@@ -239,7 +251,9 @@ def create_app(
     app_settings = settings or get_settings()
     repository = repo or InvestmentRepository(settings=app_settings)
     orchestrator = InvestmentOrchestrator(repo=repository, settings=app_settings)
-    ai_registry = model_registry or AIModelRegistry(settings=app_settings)
+    ai_registry = model_registry or AIModelRegistry(settings=app_settings, repo=repository)
+    if ai_registry.repo is None:
+        ai_registry.repo = repository
     fm_engine = FundManagerEngine(
         repo=repository,
         orchestrator=orchestrator,
@@ -641,6 +655,29 @@ def create_app(
         """Dynamically query live available AI models across configured providers."""
         providers = ai_registry.sync_all(force=force)
         return {
+            "providers": [p.model_dump(mode="json") for p in providers],
+        }
+
+    @app.get("/api/ai/credentials")
+    def get_ai_credentials() -> dict[str, Any]:
+        """Return sanitized AI provider API key connection status."""
+        return ai_registry.get_credentials_status()
+
+    @app.put("/api/ai/credentials")
+    def save_ai_credentials(req: AICredentialsRequest) -> dict[str, Any]:
+        """Encrypt & store AI API keys and immediately resync live available models."""
+        cred_status = ai_registry.save_credentials(
+            gemini_api_key=req.gemini_api_key,
+            openai_api_key=req.openai_api_key,
+            anthropic_api_key=req.anthropic_api_key,
+            ollama_base_url=req.ollama_base_url,
+            clear_gemini=req.clear_gemini,
+            clear_openai=req.clear_openai,
+            clear_anthropic=req.clear_anthropic,
+        )
+        providers = ai_registry.sync_all(force=True)
+        return {
+            "credentials": cred_status,
             "providers": [p.model_dump(mode="json") for p in providers],
         }
 

@@ -20,11 +20,80 @@ class AIModelRegistry:
         self,
         settings: Settings | None = None,
         http_client: httpx.Client | None = None,
+        repo: Any | None = None,
     ) -> None:
         self.settings = settings or get_settings()
         self._http_client = http_client
+        self.repo = repo
         self._cached_at: float = 0.0
         self._cached_lists: list[AIProviderModelList] = []
+
+    def _resolve_credentials(self) -> dict[str, str]:
+        """Resolve AI API keys & Ollama URL, preferring encrypted DB credentials over env settings."""
+        stored = (
+            self.repo.get_broker_connection("ai_providers", include_secrets=True) or {}
+            if self.repo is not None
+            else {}
+        )
+        creds = dict(stored.get("credentials") or {})
+        meta = dict(stored.get("metadata") or {})
+        return {
+            "gemini_api_key": str(creds.get("gemini_api_key") or self.settings.gemini_api_key or "").strip(),
+            "openai_api_key": str(creds.get("openai_api_key") or self.settings.openai_api_key or "").strip(),
+            "anthropic_api_key": str(creds.get("anthropic_api_key") or self.settings.anthropic_api_key or "").strip(),
+            "ollama_base_url": str(meta.get("ollama_base_url") or self.settings.ollama_base_url or "").strip(),
+        }
+
+    def get_credentials_status(self) -> dict[str, Any]:
+        """Return sanitized AI provider credential readiness (never raw keys)."""
+        c = self._resolve_credentials()
+        return {
+            "gemini_api_key_set": bool(c["gemini_api_key"]),
+            "openai_api_key_set": bool(c["openai_api_key"]),
+            "anthropic_api_key_set": bool(c["anthropic_api_key"]),
+            "ollama_base_url": c["ollama_base_url"],
+            "allow_host_ollama": self.settings.allow_host_ollama,
+        }
+
+    def save_credentials(
+        self,
+        gemini_api_key: str = "",
+        openai_api_key: str = "",
+        anthropic_api_key: str = "",
+        ollama_base_url: str = "",
+        clear_gemini: bool = False,
+        clear_openai: bool = False,
+        clear_anthropic: bool = False,
+    ) -> dict[str, Any]:
+        """Encrypt and save AI provider keys in SQLite and invalidate model cache."""
+        if self.repo is None:
+            raise RuntimeError("Repository is required to persist AI credentials.")
+        cur = self._resolve_credentials()
+        new_creds = {
+            "gemini_api_key": "" if clear_gemini else (gemini_api_key.strip() or cur["gemini_api_key"]),
+            "openai_api_key": "" if clear_openai else (openai_api_key.strip() or cur["openai_api_key"]),
+            "anthropic_api_key": "" if clear_anthropic else (anthropic_api_key.strip() or cur["anthropic_api_key"]),
+        }
+        new_ollama = ollama_base_url.strip() or cur["ollama_base_url"]
+        clear_keys: set[str] = set()
+        if clear_gemini:
+            clear_keys.add("gemini_api_key")
+        if clear_openai:
+            clear_keys.add("openai_api_key")
+        if clear_anthropic:
+            clear_keys.add("anthropic_api_key")
+        has_any = any(new_creds.values())
+        self.repo.upsert_broker_connection(
+            broker="ai_providers",
+            auth_mode="API_KEY",
+            status="CONFIGURED" if has_any else "UNCONFIGURED",
+            credentials=new_creds,
+            metadata={"ollama_base_url": new_ollama},
+            clear_keys=clear_keys,
+        )
+        self._cached_at = 0.0
+        self._cached_lists = []
+        return self.get_credentials_status()
 
     def _get_client(self, timeout: float = 5.0) -> tuple[httpx.Client, bool]:
         if self._http_client is not None:
@@ -48,7 +117,7 @@ class AIModelRegistry:
         return [item.model_copy() for item in results]
 
     def _sync_gemini(self) -> AIProviderModelList:
-        key = self.settings.gemini_api_key.strip()
+        key = self._resolve_credentials()["gemini_api_key"]
         if not key:
             return AIProviderModelList(provider="gemini", status="not_configured")
         url = f"https://generativelanguage.googleapis.com/v1beta/models?key={key}"
@@ -85,7 +154,7 @@ class AIModelRegistry:
                 client.close()
 
     def _sync_openai(self) -> AIProviderModelList:
-        key = self.settings.openai_api_key.strip()
+        key = self._resolve_credentials()["openai_api_key"]
         if not key:
             return AIProviderModelList(provider="openai", status="not_configured")
         client, owns = self._get_client(5.0)
@@ -122,7 +191,7 @@ class AIModelRegistry:
                 client.close()
 
     def _sync_anthropic(self) -> AIProviderModelList:
-        key = self.settings.anthropic_api_key.strip()
+        key = self._resolve_credentials()["anthropic_api_key"]
         if not key:
             return AIProviderModelList(provider="anthropic", status="not_configured")
         client, owns = self._get_client(5.0)
@@ -157,7 +226,7 @@ class AIModelRegistry:
     def _sync_ollama(self) -> AIProviderModelList:
         if not self.settings.allow_host_ollama:
             return AIProviderModelList(provider="ollama", status="not_configured")
-        base = self.settings.ollama_base_url.rstrip("/")
+        base = self._resolve_credentials()["ollama_base_url"].rstrip("/")
         client, owns = self._get_client(2.5)
         try:
             resp = client.get(f"{base}/api/tags")
@@ -194,12 +263,13 @@ class AIModelRegistry:
         if prov in {"", "deterministic"} or not mod:
             return ""
 
+        creds = self._resolve_credentials()
         client, owns = self._get_client(8.0)
         try:
-            if prov == "gemini" and self.settings.gemini_api_key:
+            if prov == "gemini" and creds["gemini_api_key"]:
                 url = (
                     f"https://generativelanguage.googleapis.com/v1beta/models/"
-                    f"{mod}:generateContent?key={self.settings.gemini_api_key}"
+                    f"{mod}:generateContent?key={creds['gemini_api_key']}"
                 )
                 resp = client.post(
                     url,
@@ -215,10 +285,10 @@ class AIModelRegistry:
                         if parts:
                             return str(parts[0].get("text", "")).strip()
 
-            elif prov == "openai" and self.settings.openai_api_key:
+            elif prov == "openai" and creds["openai_api_key"]:
                 resp = client.post(
                     "https://api.openai.com/v1/chat/completions",
-                    headers={"Authorization": f"Bearer {self.settings.openai_api_key}"},
+                    headers={"Authorization": f"Bearer {creds['openai_api_key']}"},
                     json={
                         "model": mod,
                         "messages": [{"role": "user", "content": prompt}],
@@ -231,11 +301,11 @@ class AIModelRegistry:
                     if choices:
                         return str(choices[0]["message"]["content"]).strip()
 
-            elif prov == "anthropic" and self.settings.anthropic_api_key:
+            elif prov == "anthropic" and creds["anthropic_api_key"]:
                 resp = client.post(
                     "https://api.anthropic.com/v1/messages",
                     headers={
-                        "x-api-key": self.settings.anthropic_api_key,
+                        "x-api-key": creds["anthropic_api_key"],
                         "anthropic-version": "2023-06-01",
                     },
                     json={
@@ -250,7 +320,7 @@ class AIModelRegistry:
                         return str(content[0].get("text", "")).strip()
 
             elif prov == "ollama" and self.settings.allow_host_ollama:
-                base = self.settings.ollama_base_url.rstrip("/")
+                base = creds["ollama_base_url"].rstrip("/")
                 resp = client.post(
                     f"{base}/api/generate",
                     json={"model": mod, "prompt": prompt, "stream": False},

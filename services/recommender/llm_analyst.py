@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import httpx
 
 from shared.config import Settings, get_settings
@@ -11,8 +13,23 @@ from shared.schemas import AssetQuote, MarketOverview, ScoreBreakdown
 class LLMAnalyst:
     """Synthesizes Korean market briefings and investment rationale using configured LLMs."""
 
-    def __init__(self, settings: Settings | None = None) -> None:
+    def __init__(self, settings: Settings | None = None, repo: Any | None = None) -> None:
         self.settings = settings or get_settings()
+        self.repo = repo
+
+    def _resolve_keys(self) -> dict[str, str]:
+        stored = (
+            self.repo.get_broker_connection("ai_providers", include_secrets=True) or {}
+            if self.repo is not None
+            else {}
+        )
+        creds = dict(stored.get("credentials") or {})
+        meta = dict(stored.get("metadata") or {})
+        return {
+            "gemini": str(creds.get("gemini_api_key") or self.settings.gemini_api_key or "").strip(),
+            "openai": str(creds.get("openai_api_key") or self.settings.openai_api_key or "").strip(),
+            "ollama": str(meta.get("ollama_base_url") or self.settings.ollama_base_url or "").strip(),
+        }
 
     def summarize_market_brief(self, overview: MarketOverview) -> tuple[str, bool]:
         """Generate a concise Korean macro summary from live indices and headlines."""
@@ -79,32 +96,34 @@ class LLMAnalyst:
         return rationale, False
 
     def _has_any_llm(self) -> bool:
+        keys = self._resolve_keys()
         return bool(
-            self.settings.gemini_api_key
-            or self.settings.openai_api_key
+            keys["gemini"]
+            or keys["openai"]
             or (self.settings.allow_host_ollama and self.settings.live_market_data)
         )
 
     def _generate_text(self, prompt: str, max_tokens: int = 240) -> str:
         """Try Gemini -> OpenAI -> Host Ollama; return empty string if unavailable."""
-        if self.settings.gemini_api_key:
-            text = self._try_gemini(prompt, max_tokens)
+        keys = self._resolve_keys()
+        if keys["gemini"]:
+            text = self._try_gemini(prompt, max_tokens, keys["gemini"])
             if text:
                 return text
-        if self.settings.openai_api_key:
-            text = self._try_openai(prompt, max_tokens)
+        if keys["openai"]:
+            text = self._try_openai(prompt, max_tokens, keys["openai"])
             if text:
                 return text
         if self.settings.allow_host_ollama:
-            text = self._try_ollama(prompt)
+            text = self._try_ollama(prompt, keys["ollama"])
             if text:
                 return text
         return ""
 
-    def _try_gemini(self, prompt: str, max_tokens: int) -> str:
+    def _try_gemini(self, prompt: str, max_tokens: int, api_key: str) -> str:
         url = (
             "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"gemini-2.0-flash:generateContent?key={self.settings.gemini_api_key}"
+            f"gemini-2.0-flash:generateContent?key={api_key}"
         )
         try:
             resp = httpx.post(
@@ -126,11 +145,11 @@ class LLMAnalyst:
             return ""
         return ""
 
-    def _try_openai(self, prompt: str, max_tokens: int) -> str:
+    def _try_openai(self, prompt: str, max_tokens: int, api_key: str) -> str:
         try:
             resp = httpx.post(
                 "https://api.openai.com/v1/chat/completions",
-                headers={"Authorization": f"Bearer {self.settings.openai_api_key}"},
+                headers={"Authorization": f"Bearer {api_key}"},
                 json={
                     "model": "gpt-4o-mini",
                     "messages": [{"role": "user", "content": prompt}],
@@ -146,8 +165,8 @@ class LLMAnalyst:
             return ""
         return ""
 
-    def _try_ollama(self, prompt: str) -> str:
-        base = self.settings.ollama_base_url.rstrip("/")
+    def _try_ollama(self, prompt: str, base_url: str) -> str:
+        base = base_url.rstrip("/")
         try:
             resp = httpx.post(
                 f"{base}/api/generate",
