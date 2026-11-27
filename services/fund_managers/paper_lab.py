@@ -18,10 +18,12 @@ from shared.schemas import (
     AssetQuote,
     AssetType,
     AuditLogEntry,
+    ChiefAgentConfig,
     ChiefDecision,
     Currency,
     DeskVerdict,
     FundManagerAgent,
+    InstitutionalDeskConfig,
     MarketCyclePhase,
     MarketIndex,
     MarketOverview,
@@ -44,6 +46,7 @@ from shared.schemas import (
 from shared.storage import InvestmentRepository
 
 _ACTIVE_KEY = "fm_paper_active_session"
+_ACTIVE_SESSIONS_KEY = "fm_paper_active_sessions"
 _HISTORY_KEY = "fm_paper_history"
 _LEARNING_KEY = "fm_learning_memory"
 _TEAM_COMPARE_KEY = "fm_paper_team_comparison"
@@ -87,20 +90,51 @@ class PaperTradingLab:
         fresh = AgentLearningMemory()
         return self.save_learning_memory(fresh)
 
-    def get_active_session(self) -> PaperTestSession | None:
-        raw = self.repo.get_runtime_setting(_ACTIVE_KEY)
-        if not raw:
+    def list_active_sessions(self) -> list[PaperTestSession]:
+        """List all concurrently running live-forward Paper Test sessions."""
+        raw_list = self.repo.get_runtime_setting(_ACTIVE_SESSIONS_KEY)
+        sessions: list[PaperTestSession] = []
+        if raw_list:
+            try:
+                for item in json.loads(raw_list):
+                    sessions.append(PaperTestSession.model_validate(item))
+            except Exception:
+                sessions = []
+        if not sessions:
+            raw_single = self.repo.get_runtime_setting(_ACTIVE_KEY)
+            if raw_single:
+                try:
+                    sessions = [PaperTestSession.model_validate_json(raw_single)]
+                except Exception:
+                    sessions = []
+        return sessions
+
+    def _save_active_sessions(self, sessions: list[PaperTestSession]) -> None:
+        self.repo.set_runtime_setting(
+            _ACTIVE_SESSIONS_KEY,
+            json.dumps([s.model_dump(mode="json") for s in sessions]),
+        )
+        self.repo.set_runtime_setting(
+            _ACTIVE_KEY,
+            sessions[0].model_dump_json() if sessions else "",
+        )
+
+    def get_active_session(self, session_id: str | None = None) -> PaperTestSession | None:
+        sessions = self.list_active_sessions()
+        if not sessions:
             return None
-        try:
-            return PaperTestSession.model_validate_json(raw)
-        except Exception:
-            return None
+        if session_id:
+            return next((s for s in sessions if s.session_id == session_id), None)
+        return sessions[0]
 
     def _save_active_session(self, session: PaperTestSession | None) -> None:
         if session is None:
-            self.repo.set_runtime_setting(_ACTIVE_KEY, "")
-        else:
-            self.repo.set_runtime_setting(_ACTIVE_KEY, session.model_dump_json())
+            self._save_active_sessions([])
+            return
+        sessions = self.list_active_sessions()
+        updated = [s for s in sessions if s.session_id != session.session_id]
+        updated.append(session)
+        self._save_active_sessions(updated)
 
     def list_history(self) -> list[PaperTestSession]:
         raw = self.repo.get_runtime_setting(_HISTORY_KEY)
@@ -123,8 +157,8 @@ class PaperTradingLab:
         )
 
     def get_session_by_id(self, session_id: str) -> PaperTestSession | None:
-        active = self.get_active_session()
-        if active and active.session_id == session_id:
+        active = self.get_active_session(session_id)
+        if active is not None:
             return active
         return next((s for s in self.list_history() if s.session_id == session_id), None)
 
@@ -138,11 +172,13 @@ class PaperTradingLab:
             return None
 
     def get_overview_state(self) -> dict[str, Any]:
-        active = self.get_active_session()
+        active_sessions = self.list_active_sessions()
+        active = active_sessions[0] if active_sessions else None
         history = self.list_history()
         learning = self.get_learning_memory()
         return {
             "active_session": active.model_dump(mode="json") if active else None,
+            "active_sessions": [s.model_dump(mode="json") for s in active_sessions],
             "history": [s.model_dump(mode="json") for s in history],
             "learning_memory": learning.model_dump(mode="json"),
             "last_team_comparison": self.get_last_team_comparison(),
@@ -420,6 +456,48 @@ class PaperTradingLab:
 
     # === Live Forward Paper Test ===
 
+    def _resolve_team_overrides_for_session(
+        self, session: PaperTestSession
+    ) -> tuple[ChiefAgentConfig, InstitutionalDeskConfig]:
+        """Build per-team Chief CIO and Desk overrides for a concurrent live paper session."""
+        chief = self.repo.get_chief_config()
+        desk = self.repo.get_desk_config()
+        tid = (session.team_id or "").strip()
+        if not tid:
+            return chief, desk
+        if tid.startswith("preset:"):
+            pid = tid[len("preset:") :]
+            preset_team = next((t for t in TEAM_PRESET_CATALOG if t["team_id"] == pid), None)
+            if preset_team is None:
+                return chief, desk
+            co = preset_team["chief_overrides"]
+            do = preset_team["desk_overrides"]
+            eff_chief = chief.model_copy(update=dict(co))
+            eff_desk = desk.model_copy(
+                update={
+                    **{k: v for k, v in do.items() if k != "max_firm_trades_per_day"},
+                    "max_firm_trades_per_day": max(desk.max_firm_trades_per_day, int(do.get("max_firm_trades_per_day", desk.max_firm_trades_per_day))),
+                }
+            )
+            return eff_chief, eff_desk
+        team = self.repo.get_team(tid)
+        if team is None:
+            return chief, desk
+        eff_chief = chief.model_copy(
+            update={
+                "strictness": team.strictness,
+                "global_max_drawdown_pct": team.max_drawdown_pct,
+                "ai_min_conviction": team.ai_min_conviction,
+            }
+        )
+        eff_desk = desk.model_copy(
+            update={
+                "trailing_stop_pct": team.trailing_stop_pct,
+                "max_firm_trades_per_day": max(desk.max_firm_trades_per_day, team.max_trades_per_day),
+            }
+        )
+        return eff_chief, eff_desk
+
     def start_session(
         self,
         name: str = "실시간 모의투자 테스트",
@@ -462,15 +540,51 @@ class PaperTradingLab:
         self._save_active_session(session)
         return session
 
-    def step_forward_session(self) -> PaperTestSession | None:
-        session = self.get_active_session()
+    def start_all_teams_sessions(
+        self,
+        initial_capital_cad: float = 10000.0,
+        benchmark_symbol: str = "XEQT.TO",
+        scope: str = "auto",
+    ) -> list[PaperTestSession]:
+        """Launch concurrent live-forward Paper Test sessions for all active teams or all presets."""
+        active_teams = self.repo.list_teams()
+        use_active = (scope == "active" or (scope == "auto" and len(active_teams) > 0)) and len(active_teams) > 0
+        existing_running_team_ids = {s.team_id for s in self.list_active_sessions() if s.team_id}
+
+        if use_active:
+            for tm in active_teams:
+                if tm.team_instance_id in existing_running_team_ids:
+                    continue
+                try:
+                    self.start_session(
+                        name="실시간 병행 모의투자",
+                        initial_capital_cad=initial_capital_cad,
+                        benchmark_symbol=benchmark_symbol,
+                        team_id=tm.team_instance_id,
+                    )
+                except KeyError:
+                    continue
+        else:
+            for preset in TEAM_PRESET_CATALOG:
+                pkey = f"preset:{preset['team_id']}"
+                if pkey in existing_running_team_ids:
+                    continue
+                self.start_session(
+                    name="실시간 병행 모의투자",
+                    initial_capital_cad=initial_capital_cad,
+                    benchmark_symbol=benchmark_symbol,
+                    team_preset_id=str(preset["team_id"]),
+                )
+        return self.list_active_sessions()
+
+    def step_forward_session(self, session_id: str | None = None) -> PaperTestSession | None:
+        session = self.get_active_session(session_id)
         if session is None or session.status != PaperTestStatus.RUNNING:
             return None
 
         overview, recs = self.orchestrator.ensure_seeded_intelligence()
         usd_cad = overview.usd_cad_rate
-        chief = self.repo.get_chief_config()
-        desk = self.repo.get_desk_config()
+        chief, desk = self._resolve_team_overrides_for_session(session)
         quotes = self.orchestrator.market_provider.list_universe()
         price_map = {q.symbol: q.price for q in quotes}
         today = utc_now().date()
@@ -556,8 +670,18 @@ class PaperTradingLab:
         self._save_active_session(session)
         return session
 
-    def finish_session(self, apply_learning: bool = True) -> dict[str, Any]:
-        session = self.get_active_session()
+    def step_all_forward_sessions(self) -> list[PaperTestSession]:
+        """Advance every currently running concurrent live Paper Test session by one cycle."""
+        session_ids = [s.session_id for s in self.list_active_sessions() if s.status == PaperTestStatus.RUNNING]
+        updated: list[PaperTestSession] = []
+        for sid in session_ids:
+            sess = self.step_forward_session(sid)
+            if sess is not None:
+                updated.append(sess)
+        return updated
+
+    def finish_session(self, apply_learning: bool = True, session_id: str | None = None) -> dict[str, Any]:
+        session = self.get_active_session(session_id)
         if session is None:
             raise ValueError("진행 중인 모의투자 테스트 세션이 없습니다.")
 
@@ -577,13 +701,14 @@ class PaperTradingLab:
         )
         session.report = self._build_report(session, new_lessons)
         self._archive_session(session)
-        self._save_active_session(None)
+        remaining = [s for s in self.list_active_sessions() if s.session_id != session.session_id]
+        self._save_active_sessions(remaining)
 
         self.repo.append_audit_log(
             AuditLogEntry(
                 event_type="PAPER_TEST_COMPLETED",
                 summary=(
-                    f"모의투자 종료 ({session.mode.value}): 수익률 {session.report.total_return_pct:+.2f}%, "
+                    f"모의투자 종료 ({session.mode.value} · {session.team_name or '통합'}): 수익률 {session.report.total_return_pct:+.2f}%, "
                     f"적합도 {session.report.readiness_verdict} ({session.report.readiness_score:.0f}점)"
                 ),
             )
@@ -593,6 +718,67 @@ class PaperTradingLab:
             "report": session.report.model_dump(mode="json"),
             "learning_memory": learned_mem.model_dump(mode="json"),
         }
+
+    def finish_all_sessions(self, apply_learning: bool = True) -> dict[str, Any]:
+        """Finalize every running concurrent live Paper Test session and rank their results."""
+        active = self.list_active_sessions()
+        if not active:
+            raise ValueError("진행 중인 모의투자 테스트 세션이 없습니다.")
+
+        rows: list[dict[str, Any]] = []
+        completed_objs: dict[str, PaperTestSession] = {}
+        preset_risk_map = {f"preset:{p['team_id']}": str(p["risk_profile"]) for p in TEAM_PRESET_CATALOG}
+
+        for s in list(active):
+            res = self.finish_session(apply_learning=False, session_id=s.session_id)
+            sess_dict = res["session"]
+            rep = res["report"]
+            sess_obj = self.get_session_by_id(sess_dict["session_id"])
+            if sess_obj is not None:
+                completed_objs[sess_dict["session_id"]] = sess_obj
+            tid = str(sess_dict.get("team_id") or "")
+            team_rec = self.repo.get_team(tid) if (tid and not tid.startswith("preset:")) else None
+            r_prof = team_rec.risk_profile if team_rec else preset_risk_map.get(tid, "CUSTOM")
+            rows.append(
+                {
+                    "session_id": sess_dict["session_id"],
+                    "team_id": tid,
+                    "team_name": sess_dict.get("team_name") or sess_dict["name"],
+                    "risk_profile": r_prof,
+                    "total_return_pct": rep["total_return_pct"],
+                    "benchmark_return_pct": rep["benchmark_return_pct"],
+                    "alpha_pct": rep["alpha_pct"],
+                    "max_drawdown_pct": rep["max_drawdown_pct"],
+                    "sharpe_ratio": rep["sharpe_ratio"],
+                    "win_rate_pct": rep["win_rate_pct"],
+                    "total_trades": rep["total_trades"],
+                    "readiness_verdict": rep["readiness_verdict"],
+                    "readiness_score": rep["readiness_score"],
+                }
+            )
+
+        rows.sort(key=lambda r: (r["readiness_score"], r["total_return_pct"]), reverse=True)
+        for idx, row in enumerate(rows, start=1):
+            row["rank"] = idx
+
+        learned_mem = self.get_learning_memory()
+        if apply_learning and rows:
+            best_sess = completed_objs.get(rows[0]["session_id"])
+            if best_sess is not None:
+                learned_mem, _ = self.learn_from_session(best_sess)
+
+        max_cycles = max((s.cycles_run for s in active), default=0)
+        comparison = {
+            "scope": "live",
+            "days": max_cycles,
+            "initial_capital_cad": active[0].initial_capital_cad,
+            "benchmark_symbol": active[0].benchmark_symbol,
+            "generated_at": utc_now().isoformat(),
+            "results": rows,
+            "learning_memory": learned_mem.model_dump(mode="json"),
+        }
+        self.repo.set_runtime_setting(_TEAM_COMPARE_KEY, json.dumps(comparison, ensure_ascii=False))
+        return comparison
 
     # === Fast Historical Replay Simulation ===
 

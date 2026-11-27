@@ -211,11 +211,26 @@ class PaperStartRequest(BaseModel):
     team_preset_id: str = ""
 
 
+class PaperStepRequest(BaseModel):
+    """Payload to advance one specific live Paper Test session."""
+
+    session_id: str = ""
+
+
 class PaperFinishRequest(BaseModel):
     """Payload to finalize an active paper test session and generate report."""
 
+    session_id: str = ""
     apply_learning: bool = True
     send_notification: bool = False
+
+
+class PaperAllTeamsStartRequest(BaseModel):
+    """Payload to start concurrent live-forward Paper Test sessions for all active or preset teams."""
+
+    initial_capital_cad: float = Field(default=10000.0, gt=100.0, le=5000000.0)
+    benchmark_symbol: str = "XEQT.TO"
+    scope: str = "auto"
 
 
 class PaperReplayRequest(BaseModel):
@@ -973,21 +988,54 @@ def create_app(
         _broadcast_event({"type": "paper_lab_updated", "updated_at": utc_now().isoformat()})
         return sess.model_dump(mode="json")
 
+    @app.post("/api/fund-managers/paper-test/start-all-teams")
+    def start_all_teams_paper_test(
+        req: PaperAllTeamsStartRequest | None = Body(default=None),
+    ) -> dict[str, Any]:
+        """Start concurrent live-forward paper test sessions across all active or preset teams."""
+        body = req or PaperAllTeamsStartRequest()
+        sessions = paper_lab.start_all_teams_sessions(
+            initial_capital_cad=body.initial_capital_cad,
+            benchmark_symbol=body.benchmark_symbol,
+            scope=body.scope,
+        )
+        _broadcast_event({"type": "paper_lab_updated", "updated_at": utc_now().isoformat()})
+        return {
+            "count": len(sessions),
+            "sessions": [s.model_dump(mode="json") for s in sessions],
+        }
+
     @app.post("/api/fund-managers/paper-test/step")
-    def step_paper_test() -> dict[str, Any]:
-        """Advance the active forward paper trading session by one evaluation cycle."""
-        sess = paper_lab.step_forward_session()
+    def step_paper_test(req: PaperStepRequest | None = Body(default=None)) -> dict[str, Any]:
+        """Advance an active forward paper trading session by one evaluation cycle."""
+        body = req or PaperStepRequest()
+        sess = paper_lab.step_forward_session(session_id=body.session_id or None)
         if sess is None:
             raise HTTPException(status_code=404, detail="진행 중인 모의투자 테스트가 없습니다.")
         _broadcast_event({"type": "paper_lab_updated", "updated_at": utc_now().isoformat()})
         return sess.model_dump(mode="json")
 
+    @app.post("/api/fund-managers/paper-test/step-all")
+    def step_all_paper_tests() -> dict[str, Any]:
+        """Advance all running concurrent live-forward paper test sessions by one cycle."""
+        sessions = paper_lab.step_all_forward_sessions()
+        if not sessions:
+            raise HTTPException(status_code=404, detail="진행 중인 모의투자 테스트가 없습니다.")
+        _broadcast_event({"type": "paper_lab_updated", "updated_at": utc_now().isoformat()})
+        return {
+            "count": len(sessions),
+            "sessions": [s.model_dump(mode="json") for s in sessions],
+        }
+
     @app.post("/api/fund-managers/paper-test/finish")
     def finish_paper_test(req: PaperFinishRequest | None = Body(default=None)) -> dict[str, Any]:
-        """Finalize active paper test, learn outcomes, build evaluation report, and archive it."""
+        """Finalize an active paper test, learn outcomes, build evaluation report, and archive it."""
         body = req or PaperFinishRequest()
         try:
-            res = paper_lab.finish_session(apply_learning=body.apply_learning)
+            res = paper_lab.finish_session(
+                apply_learning=body.apply_learning,
+                session_id=body.session_id or None,
+            )
         except ValueError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         if body.send_notification:
@@ -996,6 +1044,17 @@ def create_app(
                 "MapleFolio 모의투자 종료 리포트",
                 f"적합도: {rep['readiness_verdict']} ({rep['readiness_score']}점) | 수익률: {rep['total_return_pct']:+.2f}% (알파 {rep['alpha_pct']:+.2f}%)",
             )
+        _broadcast_event({"type": "paper_lab_updated", "updated_at": utc_now().isoformat()})
+        return res
+
+    @app.post("/api/fund-managers/paper-test/finish-all")
+    def finish_all_paper_tests(req: PaperFinishRequest | None = Body(default=None)) -> dict[str, Any]:
+        """Finalize all running live paper test sessions and generate a ranked comparison table."""
+        body = req or PaperFinishRequest()
+        try:
+            res = paper_lab.finish_all_sessions(apply_learning=body.apply_learning)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
         _broadcast_event({"type": "paper_lab_updated", "updated_at": utc_now().isoformat()})
         return res
 

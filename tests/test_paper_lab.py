@@ -196,6 +196,53 @@ class PaperTestLabTests(unittest.TestCase):
             overview = client.get("/api/fund-managers/paper-test").json()
             self.assertEqual(len(overview["last_team_comparison"]["results"]), 5)
 
+    def test_concurrent_multi_team_live_forward_sessions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            cfg = Settings(MAPLE_HOME=home, MAPLE_DRY_RUN=True, MAPLE_LIVE_MARKET_DATA=False)
+            repo = InvestmentRepository(db_path=home / "paper_multi_live.db", settings=cfg)
+            app = create_app(settings=cfg, repo=repo)
+            client = TestClient(app)
+
+            # Start 2 preset teams simultaneously in live forward paper mode
+            s1 = client.post(
+                "/api/fund-managers/paper-test/start",
+                json={"name": "안정팀 라이브", "initial_capital_cad": 10000, "team_preset_id": "capital_shield"},
+            )
+            s2 = client.post(
+                "/api/fund-managers/paper-test/start",
+                json={"name": "공격팀 라이브", "initial_capital_cad": 10000, "team_preset_id": "high_alpha_growth"},
+            )
+            self.assertEqual(s1.status_code, 200)
+            self.assertEqual(s2.status_code, 200)
+            id1 = s1.json()["session_id"]
+            id2 = s2.json()["session_id"]
+            self.assertNotEqual(id1, id2)
+
+            ov = client.get("/api/fund-managers/paper-test").json()
+            self.assertEqual(len(ov["active_sessions"]), 2)
+
+            # Step all concurrent live sessions together
+            step_all = client.post("/api/fund-managers/paper-test/step-all")
+            self.assertEqual(step_all.status_code, 200)
+            self.assertEqual(step_all.json()["count"], 2)
+            self.assertTrue(all(x["cycles_run"] == 1 for x in step_all.json()["sessions"]))
+
+            # Finish only session 1 -> session 2 stays active!
+            fin1 = client.post("/api/fund-managers/paper-test/finish", json={"session_id": id1, "apply_learning": False})
+            self.assertEqual(fin1.status_code, 200)
+            self.assertEqual(fin1.json()["session"]["session_id"], id1)
+            ov2 = client.get("/api/fund-managers/paper-test").json()
+            self.assertEqual([x["session_id"] for x in ov2["active_sessions"]], [id2])
+
+            # Finish remaining via finish-all -> ranked comparison returned and zero active remain
+            fin_all = client.post("/api/fund-managers/paper-test/finish-all", json={"apply_learning": True})
+            self.assertEqual(fin_all.status_code, 200)
+            self.assertEqual(len(fin_all.json()["results"]), 1)
+            ov3 = client.get("/api/fund-managers/paper-test").json()
+            self.assertEqual(ov3["active_sessions"], [])
+            self.assertIsNone(ov3["active_session"])
+
 
 if __name__ == "__main__":
     unittest.main()
