@@ -735,6 +735,11 @@
       writeJsonStorage(DRAFT_STORAGE_KEY, drafts);
     }
 
+    function loadFieldDraft(id) {
+      const drafts = readJsonStorage(DRAFT_STORAGE_KEY);
+      return drafts[id] !== undefined ? String(drafts[id]) : '';
+    }
+
     function clearFormDrafts(ids) {
       const drafts = readJsonStorage(DRAFT_STORAGE_KEY);
       let changed = false;
@@ -1122,10 +1127,21 @@
       const current = preferredModel || modelSel.value || '';
       if (prov === 'deterministic') { modelSel.innerHTML = '<option value="">내장 결정론적 알고리즘</option>'; return; }
       const entry = AI_PROVIDER_CATALOG.find(p => p.provider === prov);
-      const models = entry ? entry.models : [];
-      if (!models.length) { modelSel.innerHTML = `<option value="">모델 없음 (${entry ? entry.status : 'not_configured'})</option>`; return; }
+      let models = entry ? [...entry.models] : [];
+      if (!models.length) {
+        if (current) {
+          modelSel.innerHTML = `<option value="${current}">${current} (동기화 대기)</option>`;
+          modelSel.value = current;
+        } else {
+          modelSel.innerHTML = `<option value="">모델 없음 (${entry ? entry.status : 'not_configured'})</option>`;
+        }
+        return;
+      }
+      if (current && !models.includes(current)) {
+        models = [current, ...models];
+      }
       modelSel.innerHTML = models.map(m => `<option value="${m}">${m}</option>`).join('');
-      if (current && models.includes(current)) modelSel.value = current;
+      if (current) modelSel.value = current;
     }
 
     function applySyncedCatalog(providers, forceFormSync = false) {
@@ -1134,9 +1150,9 @@
         const cls = p.status === 'synced' ? 'green' : p.status === 'not_configured' ? 'blue' : 'amber';
         return `<span class="badge ${cls}">${p.provider.toUpperCase()}: ${p.status} (${p.models.length})</span>`;
       }).join('');
-      populateProviderSelectSafe('chiefProvider', 'chiefModel', FM_STATE?.chief?.ai_provider || 'deterministic', FM_STATE?.chief?.ai_model || '', forceFormSync);
-      populateProviderSelectSafe('agtProvider', 'agtModel', document.getElementById('agtProvider').value || 'deterministic', document.getElementById('agtModel').value || '', forceFormSync);
-      populateProviderSelectSafe('deskAnalystProvider', 'deskAnalystModel', FM_STATE?.desk?.research_analyst?.ai_provider || 'deterministic', FM_STATE?.desk?.research_analyst?.ai_model || '', forceFormSync);
+      populateProviderSelectSafe('chiefProvider', 'chiefModel', FM_STATE?.chief?.ai_provider || 'gemini', FM_STATE?.chief?.ai_model || 'gemini-4-neon:medium', forceFormSync);
+      populateProviderSelectSafe('agtProvider', 'agtModel', document.getElementById('agtProvider').value || 'gemini', document.getElementById('agtModel').value || 'gemini-4-hydrogen:high', forceFormSync);
+      populateProviderSelectSafe('deskAnalystProvider', 'deskAnalystModel', FM_STATE?.desk?.research_analyst?.ai_provider || 'gemini', FM_STATE?.desk?.research_analyst?.ai_model || 'gemini-4-neon:medium', forceFormSync);
     }
 
     async function syncAiModels(force = false) {
@@ -1749,7 +1765,108 @@
       if (!r) return;
       document.getElementById('paperDownloadMdBtn').style.display = 'inline-block';
       const vCls = r.readiness_verdict === 'READY' ? 'green' : r.readiness_verdict === 'CAUTION' ? 'amber' : 'red';
+
+      const trades = sess.trades || [];
+      const paperAgents = sess.paper_agents || [];
+
+      // Fallback symbol summaries for sessions archived before symbol_summaries existed
+      let symbolSummaries = Array.isArray(r.symbol_summaries) && r.symbol_summaries.length ? r.symbol_summaries : null;
+      if (!symbolSummaries && (trades.length || paperAgents.length)) {
+        const bmap = {};
+        const getB = sym => (bmap[sym] ||= { symbol: sym, buy_count: 0, sell_count: 0, total_buy_cad: 0, total_sell_cad: 0, ending_qty: 0, ending_value_cad: 0, realized_pnl_cad: 0, unrealized_pnl_cad: 0, total_pnl_cad: 0, managers: new Set() });
+        trades.forEach(t => {
+          const b = getB(t.symbol);
+          b.managers.add(t.agent_name);
+          if (t.side === 'BUY') { b.buy_count += 1; b.total_buy_cad += Number(t.value_cad || 0); }
+          else { b.sell_count += 1; b.total_sell_cad += Number(t.value_cad || 0); b.realized_pnl_cad += Number(t.realized_pnl_cad || 0); }
+        });
+        paperAgents.forEach(ag => {
+          (ag.positions || []).forEach(p => {
+            const b = getB(p.symbol);
+            b.managers.add(ag.name);
+            b.ending_qty += Number(p.quantity || 0);
+            b.ending_value_cad += Number(p.market_value || 0);
+            b.unrealized_pnl_cad += Number((p.market_price - p.avg_cost) * p.quantity || 0);
+          });
+        });
+        symbolSummaries = Object.values(bmap).map(b => ({
+          ...b,
+          total_buy_cad: Math.round(b.total_buy_cad),
+          ending_qty: Math.round(b.ending_qty * 100) / 100,
+          ending_value_cad: Math.round(b.ending_value_cad),
+          total_pnl_cad: Math.round(b.realized_pnl_cad + b.unrealized_pnl_cad),
+          managers: Array.from(b.managers),
+        })).sort((x, y) => (y.ending_value_cad - x.ending_value_cad) || (y.total_buy_cad - x.total_buy_cad));
+      }
+
+      const agentRowsHtml = (r.agent_summaries || []).map(a => {
+        const agObj = paperAgents.find(x => x.agent_id === a.agent_id || x.name === a.agent_name);
+        let holdings = Array.isArray(a.ending_holdings) && a.ending_holdings.length
+          ? a.ending_holdings
+          : (agObj?.positions || []).map(p => ({ symbol: p.symbol, quantity: p.quantity, market_value_cad: Math.round(p.market_value || 0) }));
+        let tradedSyms = Array.isArray(a.traded_symbols) && a.traded_symbols.length ? a.traded_symbols : [];
+        if (!tradedSyms.length) {
+          const seen = new Set(holdings.map(h => h.symbol));
+          trades.filter(t => t.agent_id === a.agent_id || t.agent_name === a.agent_name).forEach(t => seen.add(t.symbol));
+          tradedSyms = Array.from(seen);
+        }
+        const heldMap = Object.fromEntries(holdings.map(h => [h.symbol, h]));
+        const pills = tradedSyms.length
+          ? tradedSyms.map(sym => {
+              const h = heldMap[sym];
+              return h
+                ? `<span class="badge green" style="font-size:10.5px;">${sym} (${Number(h.quantity).toFixed(0)}주·$${Number(h.market_value_cad || 0).toLocaleString()})</span>`
+                : `<span class="badge" style="font-size:10.5px;">${sym} (청산)</span>`;
+            }).join(' ')
+          : '<span style="color:var(--muted);font-size:11px;">거래 없음</span>';
+        return `<tr><td>${a.agent_name}</td><td>${a.personality}</td><td class="${a.return_pct >= 0 ? 'up' : 'down'}">${a.return_pct >= 0 ? '+' : ''}${a.return_pct}%</td><td>-${a.max_drawdown_pct}%</td><td>${a.trades_count}</td><td><strong>${a.grade}</strong></td><td><div style="display:flex;gap:3px;flex-wrap:wrap;">${pills}</div></td></tr>`;
+      }).join('');
+
+      const symTableHtml = symbolSummaries && symbolSummaries.length ? `
+        <div style="margin-top:12px;">
+          <strong style="font-size:12.5px;color:#e2e8f0;">팀 투자 종목별 상세 (${symbolSummaries.length}종목)</strong>
+          <div style="overflow-x:auto;margin-top:5px;">
+            <table>
+              <thead><tr><th>종목</th><th>매수/매도</th><th>누적 매수</th><th>최종 보유(평가)</th><th>총 손익</th><th>투자 매니저</th></tr></thead>
+              <tbody>
+                ${symbolSummaries.map(s => `
+                  <tr>
+                    <td><strong>${s.symbol}</strong></td>
+                    <td>${s.buy_count}/${s.sell_count}</td>
+                    <td>$${Number(s.total_buy_cad || 0).toLocaleString()}</td>
+                    <td>${Number(s.ending_qty || 0) > 0 ? `${Number(s.ending_qty).toFixed(0)}주 ($${Number(s.ending_value_cad || 0).toLocaleString()})` : '전량 청산'}</td>
+                    <td class="${Number(s.total_pnl_cad || 0) >= 0 ? 'up' : 'down'}">${Number(s.total_pnl_cad || 0) >= 0 ? '+' : ''}$${Number(s.total_pnl_cad || 0).toLocaleString()}</td>
+                    <td style="font-size:11px;color:var(--muted);">${(s.managers || []).join(', ') || '-'}</td>
+                  </tr>`).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>` : '';
+
+      const recentTradesHtml = trades.length ? `
+        <details style="margin-top:10px;font-size:12px;">
+          <summary style="cursor:pointer;color:#7dd3fc;">가상 체결 내역 보기 (최근 ${Math.min(trades.length, 20)}건 / 총 ${trades.length}건)</summary>
+          <div style="overflow-x:auto;margin-top:6px;">
+            <table>
+              <thead><tr><th>시점</th><th>매니저</th><th>종목</th><th>구분</th><th>수량×단가</th><th>금액(CAD)</th><th>사유</th></tr></thead>
+              <tbody>
+                ${trades.slice(-20).reverse().map(t => `
+                  <tr>
+                    <td>${t.sim_label || (t.timestamp || '').slice(0, 10)}</td>
+                    <td>${t.agent_name}</td>
+                    <td><strong>${t.symbol}</strong></td>
+                    <td><span class="badge ${t.side === 'BUY' ? 'blue' : 'amber'}">${t.side}</span></td>
+                    <td>${t.quantity} × $${Number(t.price).toLocaleString()}</td>
+                    <td>$${Number(t.value_cad).toLocaleString()}</td>
+                    <td style="color:var(--muted);font-size:11px;">${t.rationale || ''}</td>
+                  </tr>`).join('')}
+              </tbody>
+            </table>
+          </div>
+        </details>` : '';
+
       document.getElementById('paperReportBox').innerHTML = `
+        <div style="font-size:13px;font-weight:600;color:#e2e8f0;margin-bottom:6px;">${sess.name}${sess.team_name ? ` <span class="badge blue">${sess.team_name}</span>` : ''}</div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
           <span class="badge ${vCls}">실전 적합도: ${r.readiness_verdict} (${r.readiness_score}점/100)</span>
           <span class="badge ${r.total_return_pct >= 0 ? 'green' : 'red'}">수익률: ${r.total_return_pct >= 0 ? '+' : ''}${r.total_return_pct}% ($${Number(r.final_equity_cad).toLocaleString()})</span>
@@ -1758,9 +1875,11 @@
           <span class="badge ${r.cra_compliant ? 'green' : 'red'}">${r.cra_compliant ? 'CRA 준수' : 'CRA 주의'}</span>
         </div>
         <div style="font-size:12px;color:#cbd5e1;margin-bottom:6px;">${r.cra_note} · 거래 ${r.total_trades}건 · 승률 ${r.win_rate_pct}%</div>
-        <table><thead><tr><th>PM</th><th>성향</th><th>수익률</th><th>낙폭</th><th>거래</th><th>등급</th></tr></thead><tbody>
-          ${(r.agent_summaries || []).map(a => `<tr><td>${a.agent_name}</td><td>${a.personality}</td><td class="${a.return_pct >= 0 ? 'up' : 'down'}">${a.return_pct >= 0 ? '+' : ''}${a.return_pct}%</td><td>-${a.max_drawdown_pct}%</td><td>${a.trades_count}</td><td><strong>${a.grade}</strong></td></tr>`).join('')}
+        <table><thead><tr><th>PM</th><th>성향</th><th>수익률</th><th>낙폭</th><th>거래</th><th>등급</th><th>투자 종목 / 최종 보유</th></tr></thead><tbody>
+          ${agentRowsHtml}
         </tbody></table>
+        ${symTableHtml}
+        ${recentTradesHtml}
         ${(r.recommendations || []).length ? `<div style="margin-top:8px;color:#7dd3fc;font-size:12px;">💡 ${r.recommendations.join(' / ')}</div>` : ''}
       `;
       const curve = sess.equity_curve || [];
@@ -1900,8 +2019,8 @@
       if (document.getElementById('agtTeamId')) document.getElementById('agtTeamId').value = '';
       document.getElementById('agtBudget').value = '2000';
       document.getElementById('agtInstructions').value = '';
-      populateProviderSelect('agtProvider', 'deterministic');
-      populateModelOptions('agtProvider', 'agtModel', '');
+      populateProviderSelect('agtProvider', 'gemini');
+      populateModelOptions('agtProvider', 'agtModel', 'gemini-4-hydrogen:high');
     }
 
     async function saveAgentForm() {

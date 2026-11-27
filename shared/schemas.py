@@ -410,7 +410,11 @@ class InstitutionalDeskConfig(BaseModel):
     """Configuration for independent Risk, Compliance, Research Analyst, and Execution Trader desks."""
 
     research_analyst: SpecialistDeskRoleConfig = Field(
-        default_factory=lambda: SpecialistDeskRoleConfig(veto_power=False)
+        default_factory=lambda: SpecialistDeskRoleConfig(
+            veto_power=False,
+            ai_provider="gemini",
+            ai_model="gemini-4-neon:medium",
+        )
     )
     risk_manager: SpecialistDeskRoleConfig = Field(
         default_factory=lambda: SpecialistDeskRoleConfig(veto_power=True)
@@ -453,8 +457,8 @@ class ChiefAgentConfig(BaseModel):
     """Top-level Chief Investment Officer (대장 에이전트) supervision configuration."""
 
     name: str = "Chief CIO (대장 에이전트)"
-    ai_provider: str = "deterministic"
-    ai_model: str = ""
+    ai_provider: str = "gemini"
+    ai_model: str = "gemini-4-neon:medium"
     strictness: ChiefStrictness = ChiefStrictness.BALANCED
     global_max_drawdown_pct: float = Field(default=12.0, gt=0.5, le=90.0)
     anomaly_max_trades_per_day: int = Field(default=6, ge=1, le=100)
@@ -517,8 +521,8 @@ class FundManagerAgent(BaseModel):
     team_name: str = ""
     personality: AgentPersonality = AgentPersonality.BALANCED
     status: AgentStatus = AgentStatus.ACTIVE
-    ai_provider: str = "deterministic"
-    ai_model: str = ""
+    ai_provider: str = "gemini"
+    ai_model: str = "gemini-4-hydrogen:high"
     budget_currency: Currency = Currency.CAD
     allocated_budget: float = Field(default=3000.0, gt=0.0)
     cash_balance: float = Field(default=3000.0, ge=0.0)
@@ -694,6 +698,22 @@ class PaperEquityPoint(BaseModel):
     phase: str = "NEUTRAL"
 
 
+class PaperSymbolSummary(BaseModel):
+    """Per-symbol investment and performance breakdown across a paper test team."""
+
+    symbol: str
+    buy_count: int = 0
+    sell_count: int = 0
+    total_buy_cad: float = 0.0
+    total_sell_cad: float = 0.0
+    ending_qty: float = 0.0
+    ending_value_cad: float = 0.0
+    realized_pnl_cad: float = 0.0
+    unrealized_pnl_cad: float = 0.0
+    total_pnl_cad: float = 0.0
+    managers: list[str] = Field(default_factory=list)
+
+
 class PaperAgentSummary(BaseModel):
     """End-of-test performance summary for one subordinate PM agent."""
 
@@ -708,6 +728,8 @@ class PaperAgentSummary(BaseModel):
     win_rate_pct: float
     realized_pnl_cad: float
     grade: str
+    traded_symbols: list[str] = Field(default_factory=list)
+    ending_holdings: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class PaperTestReport(BaseModel):
@@ -733,6 +755,7 @@ class PaperTestReport(BaseModel):
     readiness_verdict: str
     readiness_score: float = Field(ge=0.0, le=100.0)
     agent_summaries: list[PaperAgentSummary] = Field(default_factory=list)
+    symbol_summaries: list[PaperSymbolSummary] = Field(default_factory=list)
     learned_lessons: list[str] = Field(default_factory=list)
     recommendations: list[str] = Field(default_factory=list)
     markdown_report: str = ""

@@ -112,8 +112,8 @@ class CreateOrUpdateAgentRequest(BaseModel):
     team_id: str = ""
     team_name: str = ""
     personality: AgentPersonality = AgentPersonality.BALANCED
-    ai_provider: str = "deterministic"
-    ai_model: str = ""
+    ai_provider: str = "gemini"
+    ai_model: str = "gemini-4-hydrogen:high"
     budget_currency: Currency = Currency.CAD
     allocated_budget: float = Field(default=3000.0, gt=0.0)
     max_drawdown_pct: float = Field(default=10.0, gt=0.5, le=90.0)

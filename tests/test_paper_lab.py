@@ -161,6 +161,10 @@ class PaperTestLabTests(unittest.TestCase):
             self.assertEqual(single.status_code, 200)
             self.assertEqual(single.json()["session"]["team_id"], "preset:capital_shield")
             self.assertEqual(single.json()["session"]["team_name"], "원금보장 안정형 팀")
+            single_rep = single.json()["report"]
+            self.assertTrue(len(single_rep["symbol_summaries"]) >= 1)
+            self.assertTrue(any(a["traded_symbols"] for a in single_rep["agent_summaries"]))
+            self.assertIn("## 팀 투자 종목별 요약", single_rep["markdown_report"])
 
             # Launch 2 concurrent active teams and compare them in batch
             client.post(

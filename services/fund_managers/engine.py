@@ -482,6 +482,8 @@ class FundManagerEngine:
         return FundManagerAgent(
             name=str(preset["name"]),
             personality=pers if isinstance(pers, AgentPersonality) else AgentPersonality(str(pers)),
+            ai_provider="gemini",
+            ai_model="gemini-4-hydrogen:high",
             budget_currency=b_cur if isinstance(b_cur, Currency) else Currency(str(b_cur)),
             allocated_budget=budget,
             cash_balance=budget,
@@ -2144,9 +2146,13 @@ class FundManagerEngine:
         budget_cad = max(500.0, float(total_budget_cad or 10000.0))
         preset_map = {str(p["preset_id"]): p for p in self._all_presets()}
         existing_agents = self.repo.list_agents()
-        preserved_sub_ai: tuple[str, str] = ("deterministic", "")
+        preserved_sub_ai: tuple[str, str] = ("gemini", "gemini-4-hydrogen:high")
         for existing in existing_agents:
-            if existing.ai_provider and existing.ai_provider != "deterministic":
+            if (
+                existing.ai_provider
+                and existing.ai_provider != "deterministic"
+                and (existing.ai_provider, existing.ai_model) != ("gemini", "gemini-4-hydrogen:high")
+            ):
                 preserved_sub_ai = (existing.ai_provider, existing.ai_model)
                 break
 

@@ -723,6 +723,67 @@ class FundManagerTests(unittest.TestCase):
             self.assertEqual(len(rem_agents), 3)
             self.assertTrue(all(a["team_id"] == t2["team_instance_id"] for a in rem_agents))
 
+    def test_default_gemini_4_models_and_thinking_level_payload(self) -> None:
+        """Defaults use Gemini 4 Neon/Hydrogen with thinkingLevel sent to Gemini API."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            repo = InvestmentRepository(Path(tmpdir) / "defaults.db")
+            cfg = Settings(db_path=Path(tmpdir) / "defaults.db")
+            app = create_app(settings=cfg, repo=repo)
+            client = TestClient(app)
+
+            state = client.get("/api/fund-managers").json()
+            self.assertEqual(state["chief"]["ai_provider"], "gemini")
+            self.assertEqual(state["chief"]["ai_model"], "gemini-4-neon:medium")
+            self.assertEqual(state["desk"]["research_analyst"]["ai_provider"], "gemini")
+            self.assertEqual(state["desk"]["research_analyst"]["ai_model"], "gemini-4-neon:medium")
+            self.assertTrue(
+                all(
+                    a["ai_provider"] == "gemini" and a["ai_model"] == "gemini-4-hydrogen:high"
+                    for a in state["agents"]
+                )
+            )
+
+            captured: dict[str, object] = {}
+
+            def handler(request: httpx.Request) -> httpx.Response:
+                if request.method == "GET" and "models?" in str(request.url):
+                    return httpx.Response(
+                        200,
+                        json={
+                            "models": [
+                                {"name": "models/gemini-4-neon", "supportedGenerationMethods": ["generateContent"]},
+                                {"name": "models/gemini-4-hydrogen", "supportedGenerationMethods": ["generateContent"]},
+                            ]
+                        },
+                    )
+                if request.method == "POST" and ":generateContent" in str(request.url):
+                    import json as _json
+                    captured["url"] = str(request.url)
+                    captured["body"] = _json.loads(request.content.decode("utf-8"))
+                    return httpx.Response(
+                        200,
+                        json={"candidates": [{"content": {"parts": [{"text": "OK"}]}}]},
+                    )
+                return httpx.Response(404)
+
+            transport = httpx.MockTransport(handler)
+            mock_cfg = Settings(
+                db_path=Path(tmpdir) / "defaults.db",
+                GEMINI_API_KEY="test-gem-key",
+            )
+            reg = AIModelRegistry(settings=mock_cfg, http_client=httpx.Client(transport=transport))
+            synced = {p.provider: p for p in reg.sync_all(force=True)}
+            self.assertIn("gemini-4-neon:medium", synced["gemini"].models)
+            self.assertIn("gemini-4-hydrogen:high", synced["gemini"].models)
+
+            reply = reg.generate_text("gemini", "gemini-4-neon:medium", "test prompt")
+            self.assertEqual(reply, "OK")
+            self.assertIn("/models/gemini-4-neon:generateContent", str(captured["url"]))
+            self.assertEqual(
+                captured["body"]["generationConfig"]["thinkingConfig"],
+                {"thinkingLevel": "MEDIUM"},
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

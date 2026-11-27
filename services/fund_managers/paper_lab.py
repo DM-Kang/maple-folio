@@ -30,6 +30,7 @@ from shared.schemas import (
     OrderSide,
     PaperAgentSummary,
     PaperEquityPoint,
+    PaperSymbolSummary,
     PaperTestModeType,
     PaperTestReport,
     PaperTestSession,
@@ -1157,6 +1158,37 @@ class PaperTradingLab:
         )
         verdict = "READY" if ready_gate else ("CAUTION" if score >= 45.0 else "NOT_READY")
 
+        usd_cad = self.orchestrator.market_provider.get_usd_cad_rate()
+        sym_buckets: dict[str, dict[str, Any]] = {}
+
+        def _get_bucket(sym: str) -> dict[str, Any]:
+            return sym_buckets.setdefault(
+                sym,
+                {
+                    "symbol": sym,
+                    "buy_count": 0,
+                    "sell_count": 0,
+                    "total_buy_cad": 0.0,
+                    "total_sell_cad": 0.0,
+                    "ending_qty": 0.0,
+                    "ending_value_cad": 0.0,
+                    "realized_pnl_cad": 0.0,
+                    "unrealized_pnl_cad": 0.0,
+                    "managers": set(),
+                },
+            )
+
+        for t in session.trades:
+            b = _get_bucket(t.symbol)
+            b["managers"].add(t.agent_name)
+            if t.side == OrderSide.BUY:
+                b["buy_count"] += 1
+                b["total_buy_cad"] += float(t.value_cad)
+            else:
+                b["sell_count"] += 1
+                b["total_sell_cad"] += float(t.value_cad)
+                b["realized_pnl_cad"] += float(t.realized_pnl_cad)
+
         summaries: list[PaperAgentSummary] = []
         for ag in sorted(session.paper_agents, key=lambda x: x.return_pct, reverse=True):
             ag_trades = [t for t in session.trades if t.agent_id == ag.agent_id]
@@ -1167,6 +1199,38 @@ class PaperTradingLab:
                 else (100.0 if ag.return_pct >= 0 else 0.0)
             )
             grade = "A" if (ag.return_pct >= 2.0 and ag.drawdown_pct <= 8.0) else "B" if ag.return_pct >= 0 else "C"
+            ending_holdings: list[dict[str, Any]] = []
+            ordered_syms: list[str] = []
+            for pos in ag.positions:
+                if pos.symbol not in ordered_syms:
+                    ordered_syms.append(pos.symbol)
+                val_cad = self.fm_engine._quote_price_in_currency(
+                    pos.market_value, pos.currency, Currency.CAD, usd_cad
+                )
+                raw_upnl = (pos.market_price - pos.avg_cost) * pos.quantity if pos.avg_cost > 0 else 0.0
+                upnl_cad = self.fm_engine._quote_price_in_currency(
+                    raw_upnl, pos.currency, Currency.CAD, usd_cad
+                )
+                ending_holdings.append(
+                    {
+                        "symbol": pos.symbol,
+                        "quantity": round(float(pos.quantity), 4),
+                        "avg_cost": round(float(pos.avg_cost), 4),
+                        "market_price": round(float(pos.market_price), 4),
+                        "market_value_cad": round(float(val_cad), 2),
+                        "unrealized_pnl_cad": round(float(upnl_cad), 2),
+                    }
+                )
+                b = _get_bucket(pos.symbol)
+                b["managers"].add(ag.name)
+                b["ending_qty"] += float(pos.quantity)
+                b["ending_value_cad"] += float(val_cad)
+                b["unrealized_pnl_cad"] += float(upnl_cad)
+
+            for t in ag_trades:
+                if t.symbol not in ordered_syms:
+                    ordered_syms.append(t.symbol)
+
             summaries.append(
                 PaperAgentSummary(
                     agent_id=ag.agent_id,
@@ -1180,8 +1244,28 @@ class PaperTradingLab:
                     win_rate_pct=ag_win,
                     realized_pnl_cad=ag.realized_pnl,
                     grade=grade,
+                    traded_symbols=ordered_syms,
+                    ending_holdings=ending_holdings,
                 )
             )
+
+        symbol_summaries = [
+            PaperSymbolSummary(
+                symbol=b["symbol"],
+                buy_count=b["buy_count"],
+                sell_count=b["sell_count"],
+                total_buy_cad=round(b["total_buy_cad"], 2),
+                total_sell_cad=round(b["total_sell_cad"], 2),
+                ending_qty=round(b["ending_qty"], 4),
+                ending_value_cad=round(b["ending_value_cad"], 2),
+                realized_pnl_cad=round(b["realized_pnl_cad"], 2),
+                unrealized_pnl_cad=round(b["unrealized_pnl_cad"], 2),
+                total_pnl_cad=round(b["realized_pnl_cad"] + b["unrealized_pnl_cad"], 2),
+                managers=sorted(b["managers"]),
+            )
+            for b in sym_buckets.values()
+        ]
+        symbol_summaries.sort(key=lambda x: (x.ending_value_cad, x.total_buy_cad), reverse=True)
 
         recs_advice: list[str] = []
         if verdict == "READY":
@@ -1211,14 +1295,29 @@ class PaperTradingLab:
             f"- **CRA TFSA 준수 여부**: {'PASS' if cra_compliant else 'WARN'} — {cra_note}",
             "",
             "## 에이전트별 성과 리더보드",
-            "| PM 이름 | 성향 | 배정(CAD) | 최종(CAD) | 수익률 | 낙폭 | 거래 | 등급 |",
-            "| :--- | :--- | ---: | ---: | ---: | ---: | ---: | :---: |",
+            "| PM 이름 | 성향 | 배정(CAD) | 최종(CAD) | 수익률 | 낙폭 | 거래 | 등급 | 투자 종목 |",
+            "| :--- | :--- | ---: | ---: | ---: | ---: | ---: | :---: | :--- |",
         ]
         for s in summaries:
+            syms_str = ", ".join(s.traded_symbols) if s.traded_symbols else "-"
             md_lines.append(
                 f"| {s.agent_name} | `{s.personality}` | ${s.allocated_cad:,.0f} | ${s.final_equity_cad:,.0f} | "
-                f"{s.return_pct:+.2f}% | -{s.max_drawdown_pct:.2f}% | {s.trades_count}회 | **{s.grade}** |"
+                f"{s.return_pct:+.2f}% | -{s.max_drawdown_pct:.2f}% | {s.trades_count}회 | **{s.grade}** | {syms_str} |"
             )
+        if symbol_summaries:
+            md_lines.extend(
+                [
+                    "",
+                    "## 팀 투자 종목별 요약",
+                    "| 종목 | 매수/매도 | 누적 매수(CAD) | 최종 보유 | 평가금액(CAD) | 총 손익(CAD) | 투자 매니저 |",
+                    "| :--- | :---: | ---: | ---: | ---: | ---: | :--- |",
+                ]
+            )
+            for ss in symbol_summaries:
+                md_lines.append(
+                    f"| {ss.symbol} | {ss.buy_count}/{ss.sell_count} | ${ss.total_buy_cad:,.0f} | "
+                    f"{ss.ending_qty:g}주 | ${ss.ending_value_cad:,.0f} | {ss.total_pnl_cad:+,.0f} | {', '.join(ss.managers) or '-'} |"
+                )
         md_lines.extend(["", "## 자동 학습된 교훈", *[f"- {l}" for l in learned_lessons], "", "## 운영 권고사항", *[f"- {r}" for r in recs_advice]])
 
         return PaperTestReport(
@@ -1242,6 +1341,7 @@ class PaperTradingLab:
             readiness_verdict=verdict,
             readiness_score=score,
             agent_summaries=summaries,
+            symbol_summaries=symbol_summaries,
             learned_lessons=learned_lessons,
             recommendations=recs_advice,
             markdown_report="\n".join(md_lines),

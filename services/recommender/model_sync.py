@@ -141,6 +141,8 @@ class AIModelRegistry:
                     name = name[len("models/"):]
                 if name:
                     models.append(name)
+                    if name.startswith("gemini-4-"):
+                        models.extend([f"{name}:low", f"{name}:medium", f"{name}:high"])
             return AIProviderModelList(
                 provider="gemini",
                 status="synced",
@@ -267,15 +269,23 @@ class AIModelRegistry:
         client, owns = self._get_client(8.0)
         try:
             if prov == "gemini" and creds["gemini_api_key"]:
+                base_mod = mod
+                gen_cfg: dict[str, Any] = {"temperature": 0.3, "maxOutputTokens": max_tokens}
+                if ":" in mod:
+                    cand_mod, level = mod.split(":", 1)
+                    lvl_up = level.strip().upper()
+                    if lvl_up in {"MINIMAL", "LOW", "MEDIUM", "HIGH"} and cand_mod:
+                        base_mod = cand_mod
+                        gen_cfg["thinkingConfig"] = {"thinkingLevel": lvl_up}
                 url = (
                     f"https://generativelanguage.googleapis.com/v1beta/models/"
-                    f"{mod}:generateContent?key={creds['gemini_api_key']}"
+                    f"{base_mod}:generateContent?key={creds['gemini_api_key']}"
                 )
                 resp = client.post(
                     url,
                     json={
                         "contents": [{"parts": [{"text": prompt}]}],
-                        "generationConfig": {"temperature": 0.3, "maxOutputTokens": max_tokens},
+                        "generationConfig": gen_cfg,
                     },
                 )
                 if resp.status_code == 200:
