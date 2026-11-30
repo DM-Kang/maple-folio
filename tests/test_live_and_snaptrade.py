@@ -196,6 +196,71 @@ class LiveMarketAndSnapTradeTests(unittest.TestCase):
             self.assertEqual(executed.broker_order_id, "st-live-XEQT.TO")
             self.assertEqual(fake_gw.placed_orders, [prop.proposal_id])
 
+    def test_broad_wealthsimple_universe_and_live_screener_discovery(self) -> None:
+        # 1. Offline universe includes broad Wealthsimple TFSA catalog (ETFs, TSX, CDRs, Leveraged/Semi)
+        offline_cfg = Settings(MAPLE_DRY_RUN=True, MAPLE_LIVE_MARKET_DATA=False)
+        offline_provider = MarketDataProvider(settings=offline_cfg)
+        offline_syms = {q.symbol for q in offline_provider.list_universe()}
+        self.assertGreaterEqual(len(offline_syms), 55)
+        for expected in ("SOXL", "TQQQ", "SMH", "AMD", "NVDA.NE", "VEQT.TO", "VDY.TO", "CBIL.TO"):
+            self.assertIn(expected, offline_syms)
+
+        # 2. Live screener discovery adds eligible NYSE/NASDAQ tickers while filtering OTC/penny junk
+        sample_screener = {
+            "finance": {
+                "result": [
+                    {
+                        "quotes": [
+                            {
+                                "symbol": "CRWD",
+                                "shortName": "CrowdStrike Holdings",
+                                "exchange": "NMS",
+                                "quoteType": "EQUITY",
+                                "regularMarketPrice": 355.0,
+                                "regularMarketChangePercent": 2.4,
+                                "fiftyTwoWeekLow": 200.0,
+                                "fiftyTwoWeekHigh": 395.0,
+                                "averageDailyVolume3Month": 3_500_000,
+                                "trailingPE": 85.0,
+                                "sector": "Technology",
+                            },
+                            {
+                                "symbol": "PENNYOTC",
+                                "shortName": "OTC Junk",
+                                "exchange": "PNK",
+                                "quoteType": "EQUITY",
+                                "regularMarketPrice": 0.45,
+                                "averageDailyVolume3Month": 50_000,
+                            },
+                        ]
+                    }
+                ]
+            }
+        }
+        sample_chart = {
+            "chart": {
+                "result": [
+                    {
+                        "meta": {"regularMarketPrice": 50.0, "previousClose": 49.5, "fiftyTwoWeekHigh": 55.0, "fiftyTwoWeekLow": 40.0},
+                        "indicators": {"quote": [{"close": [45.0, 46.0, 47.0, 48.0, 49.5, 50.0]}]},
+                    }
+                ]
+            }
+        }
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if "finance/screener/predefined/saved" in url:
+                return httpx.Response(200, json=sample_screener)
+            return httpx.Response(200, json=sample_chart)
+
+        client = httpx.Client(transport=httpx.MockTransport(handler))
+        live_cfg = Settings(MAPLE_DRY_RUN=True, MAPLE_LIVE_MARKET_DATA=True)
+        live_provider = MarketDataProvider(settings=live_cfg, http_client=client)
+        live_syms = {q.symbol for q in live_provider.list_universe()}
+        self.assertIn("CRWD", live_syms)
+        self.assertNotIn("PENNYOTC", live_syms)
+
 
 if __name__ == "__main__":
     unittest.main()

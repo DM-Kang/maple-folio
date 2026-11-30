@@ -465,7 +465,7 @@ TEAM_PRESET_CATALOG: list[dict[str, Any]] = [
         "desk_overrides": {
             "firm_max_single_symbol_pct": 30.0,
             "firm_max_factor_pct": 60.0,
-            "firm_max_volatility_pct": 45.0,
+            "firm_max_volatility_pct": 95.0,
             "crash_buy_freeze_threshold": 78.0,
             "crash_liquidation_threshold": 88.0,
             "trailing_stop_pct": 14.0,
@@ -810,11 +810,16 @@ class FundManagerEngine:
             s += (rec.breakdown.technical - 60.0) * 0.50
             if rec.asset_type == AssetType.STOCK:
                 s += 9.0
-            if rec.symbol in {"QQQM", "VFV.TO", "XEQT.TO"}:
+            if rec.symbol in {
+                "QQQM", "VFV.TO", "XEQT.TO", "SMH", "SOXX", "SOXL", "TQQQ", "QLD",
+                "NVDA", "NVDA.NE", "TSLA", "TSLA.NE", "AMD", "AVGO", "PLTR", "META", "AMZN", "GOOGL", "AAPL",
+            }:
                 s += 7.0
+            if rec.breakdown.technical >= 65.0 and rec.breakdown.risk_quality < 55.0:
+                s += 6.0
             if rec.symbol == "CASH.TO":
                 s -= 15.0
-            elif rec.symbol == "XEI.TO":
+            elif rec.symbol in {"XEI.TO", "CBIL.TO", "ZAG.TO", "XBB.TO"}:
                 s -= 10.0
             elif rec.symbol == "ZEB.TO":
                 s -= 6.0
@@ -824,13 +829,18 @@ class FundManagerEngine:
                 s -= 8.0
         elif p == AgentPersonality.VALUE_CONTRARIAN:
             s += (rec.breakdown.fundamental - 60.0) * 0.50
-            if rec.symbol in {"RY.TO", "ZEB.TO", "XEQT.TO", "VFV.TO"}:
+            if rec.symbol in {"RY.TO", "ZEB.TO", "XEQT.TO", "VFV.TO", "TD.TO", "BNS.TO", "BMO.TO", "BRK-B", "JPM"}:
                 s += 4.5
         elif p == AgentPersonality.MOMENTUM_TREND:
             s += (rec.breakdown.technical - 60.0) * 0.55
-            if rec.symbol in {"QQQM", "VFV.TO", "XEQT.TO", "SHOP.TO", "MSFT", "NVDA"}:
+            if rec.symbol in {
+                "QQQM", "VFV.TO", "XEQT.TO", "SHOP.TO", "MSFT", "NVDA", "NVDA.NE",
+                "SMH", "SOXX", "SOXL", "TQQQ", "QLD", "AMD", "AVGO", "PLTR", "TSLA", "META", "AMZN",
+            }:
                 s += 6.0
-            if rec.symbol == "CASH.TO":
+            if rec.breakdown.technical >= 65.0 and rec.breakdown.risk_quality < 55.0:
+                s += 5.0
+            if rec.symbol in {"CASH.TO", "CBIL.TO"}:
                 s -= 12.0
             elif rec.symbol == "XEI.TO":
                 s -= 6.0
@@ -1546,19 +1556,59 @@ class FundManagerEngine:
 
     _FACTOR_MAP: dict[str, dict[str, float]] = {
         "NVDA": {"US_MEGA_TECH": 1.0},
+        "NVDA.NE": {"US_MEGA_TECH": 1.0},
         "MSFT": {"US_MEGA_TECH": 1.0},
+        "MSFT.NE": {"US_MEGA_TECH": 1.0},
         "AAPL": {"US_MEGA_TECH": 1.0},
+        "AAPL.NE": {"US_MEGA_TECH": 1.0},
         "AMZN": {"US_MEGA_TECH": 1.0},
+        "AMZN.NE": {"US_MEGA_TECH": 1.0},
         "GOOGL": {"US_MEGA_TECH": 1.0},
+        "GOOG.NE": {"US_MEGA_TECH": 1.0},
         "META": {"US_MEGA_TECH": 1.0},
+        "META.NE": {"US_MEGA_TECH": 1.0},
+        "TSLA": {"US_MEGA_TECH": 1.0},
+        "TSLA.NE": {"US_MEGA_TECH": 1.0},
+        "AVGO": {"US_MEGA_TECH": 1.0},
+        "AMD": {"US_MEGA_TECH": 1.0},
+        "TSM": {"US_MEGA_TECH": 0.85, "GLOBAL_BROAD": 0.15},
+        "PLTR": {"US_MEGA_TECH": 1.0},
+        "SMH": {"US_MEGA_TECH": 0.90, "GLOBAL_BROAD": 0.10},
+        "SOXX": {"US_MEGA_TECH": 0.90, "GLOBAL_BROAD": 0.10},
+        "SOXL": {"US_MEGA_TECH": 1.0},
+        "TQQQ": {"US_MEGA_TECH": 0.85, "GLOBAL_BROAD": 0.15},
+        "QLD": {"US_MEGA_TECH": 0.80, "GLOBAL_BROAD": 0.20},
+        "XLK": {"US_MEGA_TECH": 0.88, "GLOBAL_BROAD": 0.12},
         "QQQM": {"US_MEGA_TECH": 0.72, "GLOBAL_BROAD": 0.28},
+        "XQQ.TO": {"US_MEGA_TECH": 0.72, "GLOBAL_BROAD": 0.28},
+        "QQC.TO": {"US_MEGA_TECH": 0.72, "GLOBAL_BROAD": 0.28},
         "VFV.TO": {"US_MEGA_TECH": 0.34, "GLOBAL_BROAD": 0.66},
+        "VOO": {"US_MEGA_TECH": 0.34, "GLOBAL_BROAD": 0.66},
+        "VTI": {"US_MEGA_TECH": 0.30, "GLOBAL_BROAD": 0.70},
+        "XUU.TO": {"US_MEGA_TECH": 0.30, "GLOBAL_BROAD": 0.70},
         "XEQT.TO": {"US_MEGA_TECH": 0.16, "CA_FINANCIALS": 0.08, "GLOBAL_BROAD": 0.76},
+        "VEQT.TO": {"US_MEGA_TECH": 0.16, "CA_FINANCIALS": 0.08, "GLOBAL_BROAD": 0.76},
         "ZEB.TO": {"CA_FINANCIALS": 1.0},
         "RY.TO": {"CA_FINANCIALS": 1.0},
+        "TD.TO": {"CA_FINANCIALS": 1.0},
+        "BNS.TO": {"CA_FINANCIALS": 1.0},
+        "BMO.TO": {"CA_FINANCIALS": 1.0},
+        "VDY.TO": {"CA_FINANCIALS": 0.55, "CA_ENERGY_DIV": 0.45},
+        "XDIV.TO": {"CA_FINANCIALS": 0.50, "CA_ENERGY_DIV": 0.50},
         "XEI.TO": {"CA_ENERGY_DIV": 0.65, "CA_FINANCIALS": 0.35},
+        "XEG.TO": {"CA_ENERGY_DIV": 1.0},
+        "ENB.TO": {"CA_ENERGY_DIV": 1.0},
+        "CNQ.TO": {"CA_ENERGY_DIV": 1.0},
+        "SU.TO": {"CA_ENERGY_DIV": 1.0},
         "SHOP.TO": {"US_MEGA_TECH": 0.55, "GLOBAL_BROAD": 0.45},
         "CASH.TO": {"CASH_SAFE": 1.0},
+        "CBIL.TO": {"CASH_SAFE": 1.0},
+        "ZAG.TO": {"CASH_SAFE": 0.75, "GLOBAL_BROAD": 0.25},
+        "XBB.TO": {"CASH_SAFE": 0.75, "GLOBAL_BROAD": 0.25},
+        "GLD": {"GOLD_COMMODITY": 1.0},
+        "ZGLD.TO": {"GOLD_COMMODITY": 1.0},
+        "SCHD": {"GLOBAL_BROAD": 0.85, "US_MEGA_TECH": 0.15},
+        "TLT": {"CASH_SAFE": 0.65, "GLOBAL_BROAD": 0.35},
     }
 
     def compute_overlap_xray(

@@ -1039,9 +1039,9 @@ class PaperTradingLab:
         team_preset_id: str = "",
     ) -> dict[str, Any]:
         quotes = self.orchestrator.market_provider.list_universe()
-        tradable = [q for q in quotes if q.tfsa_eligible and q.wealthsimple_tradable]
+        tradable = [q for q in quotes if q.tfsa_eligible and q.wealthsimple_tradable][:20]
         if not tradable:
-            tradable = quotes
+            tradable = quotes[:20]
         quote_map = {q.symbol: q for q in tradable}
 
         bench_sym = benchmark_symbol.strip().upper() or "XEQT.TO"
@@ -1371,7 +1371,7 @@ class PaperTradingLab:
         s_yr = min(start_year, end_year)
         e_yr = max(start_year, end_year)
         quotes = self.orchestrator.market_provider.list_universe()
-        tradable = [q for q in quotes if q.tfsa_eligible and q.wealthsimple_tradable] or quotes
+        tradable = ([q for q in quotes if q.tfsa_eligible and q.wealthsimple_tradable] or quotes)[:20]
         quote_map = {q.symbol: q for q in tradable}
 
         bench_sym = benchmark_symbol.strip().upper() or "XEQT.TO"

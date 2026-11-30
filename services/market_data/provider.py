@@ -357,6 +357,122 @@ _BASELINE_UNIVERSE: list[dict[str, Any]] = [
     },
 ]
 
+
+def _build_catalog_entry(
+    symbol: str,
+    name: str,
+    exchange: str,
+    asset_type: AssetType,
+    currency: Currency,
+    sector: str,
+    price: float,
+    change_pct_3m: float,
+    dividend_yield_pct: float = 0.0,
+    mer_pct: float | None = None,
+    pe_ratio: float | None = None,
+    volatility_pct: float = 16.0,
+    beta: float = 1.0,
+    source_tag: str = "Wealthsimple TFSA 유니버스",
+    avg_volume_m: float = 2.5,
+) -> dict[str, Any]:
+    return {
+        "symbol": symbol,
+        "name": name,
+        "exchange": exchange,
+        "asset_type": asset_type,
+        "currency": currency,
+        "sector": sector,
+        "price": price,
+        "change_pct_1d": 0.45,
+        "change_pct_3m": change_pct_3m,
+        "week52_low": round(price * 0.78, 2),
+        "week52_high": round(price * 1.10, 2),
+        "pe_ratio": pe_ratio,
+        "mer_pct": mer_pct,
+        "dividend_yield_pct": dividend_yield_pct,
+        "beta": beta,
+        "volatility_pct": volatility_pct,
+        "avg_volume_m": avg_volume_m,
+        "tfsa_eligible": True,
+        "wealthsimple_tradable": True,
+        "bullish_catalysts": [
+            f"{source_tag} 상장 유동성 우수 종목 ({exchange} · {sector})",
+        ],
+        "bearish_catalysts": [
+            "개별 섹터·시장 변동성 및 TFSA 장기 보유 원칙 점검 필요",
+        ],
+    }
+
+
+_EXTENDED_WEALTHSIMPLE_CATALOG: list[dict[str, Any]] = [
+    # --- TSX Core, Dividend, Bond, Commodity ETFs (CAD, 0% FX) ---
+    _build_catalog_entry("VEQT.TO", "Vanguard All-Equity ETF Portfolio", "TSX", AssetType.ETF, Currency.CAD, "Global Equity ETF", 45.20, 7.6, 1.65, 0.24, 19.6, 11.6, 0.96),
+    _build_catalog_entry("XUU.TO", "iShares Core S&P U.S. Total Market Index ETF", "TSX", AssetType.ETF, Currency.CAD, "US Broad Equity ETF", 58.10, 8.9, 1.15, 0.07, 24.5, 13.8, 1.02),
+    _build_catalog_entry("XQQ.TO", "iShares NASDAQ 100 Index ETF (CAD-Hedged)", "TSX", AssetType.ETF, Currency.CAD, "US Tech Growth ETF", 152.00, 10.5, 0.45, 0.39, 31.0, 18.2, 1.18),
+    _build_catalog_entry("QQC.TO", "Invesco NASDAQ 100 Index ETF (CAD)", "TSX", AssetType.ETF, Currency.CAD, "US Tech Growth ETF", 34.40, 10.8, 0.50, 0.20, 31.0, 18.0, 1.16),
+    _build_catalog_entry("XIC.TO", "iShares Core S&P/TSX Capped Composite ETF", "TSX", AssetType.ETF, Currency.CAD, "Canadian Broad Equity ETF", 39.80, 7.1, 2.85, 0.06, 15.8, 11.4, 0.89),
+    _build_catalog_entry("XIU.TO", "iShares S&P/TSX 60 Index ETF", "TSX", AssetType.ETF, Currency.CAD, "Canadian Large Cap ETF", 38.90, 7.4, 2.95, 0.18, 15.6, 11.2, 0.88),
+    _build_catalog_entry("VDY.TO", "Vanguard FTSE Canadian High Dividend Yield ETF", "TSX", AssetType.ETF, Currency.CAD, "Canadian Dividend ETF", 48.90, 8.2, 4.65, 0.22, 13.4, 10.9, 0.84),
+    _build_catalog_entry("XDIV.TO", "iShares Core MSCI Canadian Quality Dividend ETF", "TSX", AssetType.ETF, Currency.CAD, "Canadian Dividend ETF", 31.10, 7.9, 4.45, 0.11, 13.9, 10.5, 0.82),
+    _build_catalog_entry("CBIL.TO", "Global X 0-3 Month T-Bill ETF", "TSX", AssetType.FUND, Currency.CAD, "Cash Equivalents", 50.05, 0.9, 3.80, 0.12, None, 0.6, 0.02),
+    _build_catalog_entry("ZAG.TO", "BMO Aggregate Bond Index ETF", "TSX", AssetType.ETF, Currency.CAD, "Canadian Fixed Income", 13.95, 2.1, 3.45, 0.09, None, 5.8, 0.22),
+    _build_catalog_entry("XBB.TO", "iShares Core Canadian Universe Bond Index ETF", "TSX", AssetType.ETF, Currency.CAD, "Canadian Fixed Income", 28.10, 2.0, 3.40, 0.10, None, 5.7, 0.21),
+    _build_catalog_entry("ZGLD.TO", "BMO Gold Bullion ETF (CAD)", "TSX", AssetType.ETF, Currency.CAD, "Precious Metals ETF", 42.50, 9.8, 0.0, 0.23, None, 15.5, 0.25),
+    _build_catalog_entry("XEG.TO", "iShares S&P/TSX Capped Energy Index ETF", "TSX", AssetType.ETF, Currency.CAD, "Canadian Energy ETF", 18.60, 5.4, 3.85, 0.61, 11.5, 22.4, 1.08),
+    _build_catalog_entry("XGD.TO", "iShares S&P/TSX Global Gold Index ETF", "TSX", AssetType.ETF, Currency.CAD, "Gold Miners ETF", 24.80, 11.5, 1.10, 0.61, 18.0, 28.5, 0.68),
+    _build_catalog_entry("XRE.TO", "iShares S&P/TSX Capped REIT Index ETF", "TSX", AssetType.ETF, Currency.CAD, "Canadian Real Estate", 15.90, 4.2, 4.95, 0.61, 14.5, 14.2, 0.78),
+    # --- TSX Blue-Chip Stocks (CAD, 0% FX) ---
+    _build_catalog_entry("TD.TO", "Toronto-Dominion Bank", "TSX", AssetType.STOCK, Currency.CAD, "Canadian Financials", 82.40, 5.2, 4.85, None, 11.8, 15.2, 0.85),
+    _build_catalog_entry("BNS.TO", "Bank of Nova Scotia", "TSX", AssetType.STOCK, Currency.CAD, "Canadian Financials", 74.10, 6.8, 5.75, None, 11.2, 16.0, 0.90),
+    _build_catalog_entry("BMO.TO", "Bank of Montreal", "TSX", AssetType.STOCK, Currency.CAD, "Canadian Financials", 136.50, 7.5, 4.55, None, 12.9, 15.6, 0.92),
+    _build_catalog_entry("ENB.TO", "Enbridge Inc.", "TSX", AssetType.STOCK, Currency.CAD, "Canadian Energy Infrastructure", 59.80, 6.4, 6.15, None, 17.2, 13.8, 0.76),
+    _build_catalog_entry("CNQ.TO", "Canadian Natural Resources Ltd.", "TSX", AssetType.STOCK, Currency.CAD, "Canadian Energy", 47.90, 6.1, 4.45, None, 12.4, 21.8, 1.05),
+    _build_catalog_entry("SU.TO", "Suncor Energy Inc.", "TSX", AssetType.STOCK, Currency.CAD, "Canadian Energy", 54.60, 7.0, 4.10, None, 11.3, 22.0, 1.04),
+    _build_catalog_entry("CP.TO", "Canadian Pacific Kansas City", "TSX", AssetType.STOCK, Currency.CAD, "Canadian Industrials", 112.40, 5.8, 0.70, None, 24.2, 16.5, 0.95),
+    _build_catalog_entry("CNR.TO", "Canadian National Railway", "TSX", AssetType.STOCK, Currency.CAD, "Canadian Industrials", 156.20, 4.9, 2.15, None, 20.8, 15.4, 0.89),
+    _build_catalog_entry("CSU.TO", "Constellation Software Inc.", "TSX", AssetType.STOCK, Currency.CAD, "Canadian Technology", 4420.00, 9.2, 0.12, None, 38.5, 19.8, 0.98),
+    _build_catalog_entry("BN.TO", "Brookfield Corporation", "TSX", AssetType.STOCK, Currency.CAD, "Asset Management", 81.20, 11.4, 0.55, None, 22.4, 21.2, 1.15),
+    _build_catalog_entry("ATD.TO", "Alimentation Couche-Tard", "TSX", AssetType.STOCK, Currency.CAD, "Consumer Defensive", 79.40, 5.1, 0.95, None, 19.1, 14.9, 0.74),
+    _build_catalog_entry("FTS.TO", "Fortis Inc.", "TSX", AssetType.STOCK, Currency.CAD, "Utilities", 61.50, 4.6, 3.95, None, 18.4, 11.8, 0.55),
+    # --- Cboe Canada CAD CDRs (0% FX exposure to US mega-caps) ---
+    _build_catalog_entry("NVDA.NE", "NVIDIA Corp. CAD Hedged CDR", "NEO", AssetType.STOCK, Currency.CAD, "Semiconductors (CAD CDR)", 34.50, 14.2, 0.03, None, 48.0, 38.0, 1.68),
+    _build_catalog_entry("MSFT.NE", "Microsoft Corp. CAD Hedged CDR", "NEO", AssetType.STOCK, Currency.CAD, "US Technology (CAD CDR)", 29.80, 6.2, 0.72, None, 34.0, 20.5, 1.06),
+    _build_catalog_entry("AAPL.NE", "Apple Inc. CAD Hedged CDR", "NEO", AssetType.STOCK, Currency.CAD, "US Technology (CAD CDR)", 32.10, 7.5, 0.45, None, 33.5, 21.0, 1.12),
+    _build_catalog_entry("AMZN.NE", "Amazon.com Inc. CAD Hedged CDR", "NEO", AssetType.STOCK, Currency.CAD, "US Consumer/Cloud (CAD CDR)", 27.40, 10.6, 0.0, None, 39.0, 25.5, 1.24),
+    _build_catalog_entry("GOOG.NE", "Alphabet Inc. CAD Hedged CDR", "NEO", AssetType.STOCK, Currency.CAD, "US Communication (CAD CDR)", 24.90, 8.8, 0.45, None, 23.5, 24.0, 1.15),
+    _build_catalog_entry("META.NE", "Meta Platforms CAD Hedged CDR", "NEO", AssetType.STOCK, Currency.CAD, "US Communication (CAD CDR)", 38.20, 12.4, 0.35, None, 27.5, 29.0, 1.32),
+    _build_catalog_entry("TSLA.NE", "Tesla Inc. CAD Hedged CDR", "NEO", AssetType.STOCK, Currency.CAD, "EV & AI Robotics (CAD CDR)", 28.60, 13.5, 0.0, None, 62.0, 48.0, 1.85),
+    # --- US NYSE/NASDAQ ETFs, Mega-Caps, Semiconductors & Leveraged ETFs (USD) ---
+    _build_catalog_entry("VOO", "Vanguard S&P 500 ETF", "NYSE", AssetType.ETF, Currency.USD, "US Broad Equity ETF", 552.00, 9.1, 1.28, 0.03, 25.0, 13.5, 1.00),
+    _build_catalog_entry("VTI", "Vanguard Total Stock Market ETF", "NYSE", AssetType.ETF, Currency.USD, "US Total Market ETF", 296.00, 8.8, 1.32, 0.03, 24.6, 13.9, 1.02),
+    _build_catalog_entry("SCHD", "Schwab US Dividend Equity ETF", "NYSE", AssetType.ETF, Currency.USD, "US Dividend ETF", 28.50, 6.4, 3.55, 0.06, 16.2, 11.8, 0.82),
+    _build_catalog_entry("SMH", "VanEck Semiconductor ETF", "NASDAQ", AssetType.ETF, Currency.USD, "Semiconductors ETF", 248.00, 11.2, 0.45, 0.35, 32.0, 31.5, 1.55),
+    _build_catalog_entry("SOXX", "iShares Semiconductor ETF", "NASDAQ", AssetType.ETF, Currency.USD, "Semiconductors ETF", 224.00, 9.8, 0.65, 0.35, 30.5, 30.2, 1.50),
+    _build_catalog_entry("XLK", "Technology Select Sector SPDR Fund", "NYSE", AssetType.ETF, Currency.USD, "US Technology ETF", 234.00, 8.9, 0.68, 0.09, 31.5, 19.8, 1.22),
+    _build_catalog_entry("XLV", "Health Care Select Sector SPDR Fund", "NYSE", AssetType.ETF, Currency.USD, "US Healthcare ETF", 148.00, 4.5, 1.55, 0.09, 20.5, 12.6, 0.72),
+    _build_catalog_entry("XLF", "Financial Select Sector SPDR Fund", "NYSE", AssetType.ETF, Currency.USD, "US Financials ETF", 49.80, 9.6, 1.42, 0.09, 16.8, 15.8, 1.05),
+    _build_catalog_entry("XLE", "Energy Select Sector SPDR Fund", "NYSE", AssetType.ETF, Currency.USD, "US Energy ETF", 94.20, 5.2, 3.25, 0.09, 13.5, 21.5, 0.98),
+    _build_catalog_entry("GLD", "SPDR Gold Shares", "NYSE", AssetType.ETF, Currency.USD, "Commodities Gold", 246.00, 10.4, 0.0, 0.40, None, 15.0, 0.18),
+    _build_catalog_entry("TLT", "iShares 20+ Year Treasury Bond ETF", "NASDAQ", AssetType.ETF, Currency.USD, "US Treasury Bonds", 92.50, 1.8, 4.15, 0.15, None, 16.5, -0.15),
+    _build_catalog_entry("AAPL", "Apple Inc.", "NASDAQ", AssetType.STOCK, Currency.USD, "US Technology", 236.00, 8.2, 0.44, None, 33.8, 21.0, 1.14),
+    _build_catalog_entry("AMZN", "Amazon.com Inc.", "NASDAQ", AssetType.STOCK, Currency.USD, "US Consumer/Cloud", 211.00, 11.4, 0.0, None, 38.5, 26.2, 1.25),
+    _build_catalog_entry("GOOGL", "Alphabet Inc.", "NASDAQ", AssetType.STOCK, Currency.USD, "US Communication", 174.00, 8.7, 0.46, None, 22.8, 24.4, 1.15),
+    _build_catalog_entry("META", "Meta Platforms Inc.", "NASDAQ", AssetType.STOCK, Currency.USD, "US Communication", 590.00, 12.8, 0.34, None, 27.2, 29.8, 1.34),
+    _build_catalog_entry("TSLA", "Tesla Inc.", "NASDAQ", AssetType.STOCK, Currency.USD, "EV & AI Robotics", 345.00, 16.5, 0.0, None, 65.0, 51.0, 1.92),
+    _build_catalog_entry("AVGO", "Broadcom Inc.", "NASDAQ", AssetType.STOCK, Currency.USD, "Semiconductors & AI", 172.00, 13.0, 1.22, None, 34.0, 34.5, 1.48),
+    _build_catalog_entry("AMD", "Advanced Micro Devices Inc.", "NASDAQ", AssetType.STOCK, Currency.USD, "Semiconductors", 141.00, 7.6, 0.0, None, 36.5, 42.0, 1.65),
+    _build_catalog_entry("TSM", "Taiwan Semiconductor Manufacturing", "NYSE", AssetType.STOCK, Currency.USD, "Semiconductors Foundry", 192.00, 12.4, 1.32, None, 26.5, 32.0, 1.40),
+    _build_catalog_entry("NFLX", "Netflix Inc.", "NASDAQ", AssetType.STOCK, Currency.USD, "Streaming Media", 885.00, 15.2, 0.0, None, 41.0, 30.5, 1.30),
+    _build_catalog_entry("PLTR", "Palantir Technologies Inc.", "NASDAQ", AssetType.STOCK, Currency.USD, "Enterprise AI Software", 66.00, 22.0, 0.0, None, 72.0, 56.0, 1.85),
+    _build_catalog_entry("BRK-B", "Berkshire Hathaway Inc. Class B", "NYSE", AssetType.STOCK, Currency.USD, "Diversified Financials", 478.00, 7.2, 0.0, None, 21.5, 13.2, 0.84),
+    _build_catalog_entry("JPM", "JPMorgan Chase & Co.", "NYSE", AssetType.STOCK, Currency.USD, "US Financials", 248.00, 10.5, 2.05, None, 13.8, 18.5, 1.08),
+    _build_catalog_entry("LLY", "Eli Lilly and Company", "NYSE", AssetType.STOCK, Currency.USD, "Biopharma GLP-1", 815.00, 6.8, 0.65, None, 54.0, 28.0, 0.88),
+    _build_catalog_entry("COST", "Costco Wholesale Corporation", "NASDAQ", AssetType.STOCK, Currency.USD, "Consumer Defensive", 965.00, 9.4, 0.48, None, 52.0, 17.5, 0.85),
+    _build_catalog_entry("SOXL", "Direxion Daily Semiconductor Bull 3X Shares", "NYSE", AssetType.ETF, Currency.USD, "3x Leveraged Semiconductors ETF", 31.50, 14.5, 0.55, 0.76, None, 82.0, 3.00, "고위험 3배 레버리지 ETF"),
+    _build_catalog_entry("TQQQ", "ProShares UltraPro QQQ 3X", "NASDAQ", AssetType.ETF, Currency.USD, "3x Leveraged NASDAQ ETF", 82.00, 15.2, 0.85, 0.84, None, 64.0, 3.00, "고위험 3배 레버리지 ETF"),
+    _build_catalog_entry("QLD", "ProShares Ultra QQQ 2X", "NYSE", AssetType.ETF, Currency.USD, "2x Leveraged NASDAQ ETF", 108.00, 13.0, 0.35, 0.95, None, 42.0, 2.00, "2배 레버리지 ETF"),
+]
+
 _BASELINE_INDICES: list[MarketIndex] = [
     MarketIndex(symbol="^GSPTSE", name="S&P/TSX Composite", value=25412.60, change_pct=0.44, currency="CAD"),
     MarketIndex(symbol="^GSPC", name="S&P 500", value=6018.35, change_pct=0.68, currency="USD"),
@@ -367,11 +483,15 @@ _BASELINE_INDICES: list[MarketIndex] = [
 
 
 class MarketDataProvider:
-    """Provides live Yahoo Finance quotes/indices with deterministic baseline fallback."""
+    """Provides live Yahoo Finance quotes/indices/screener discovery with deterministic baseline fallback."""
 
-    _TTL_SECONDS = 30.0
+    _TTL_SECONDS = 180.0
+    _SCREENER_TTL_SECONDS = 900.0
     _YAHOO_CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range={range_str}&interval=1d"
     _YAHOO_SEARCH_URL = "https://query1.finance.yahoo.com/v1/finance/search"
+    _YAHOO_SCREENER_URL = "https://query1.finance.yahoo.com/v1/finance/screener/predefined/saved"
+    _SCREENER_IDS = ("most_actives", "day_gainers", "growth_technology_stocks", "undervalued_large_caps")
+    _WEALTHSIMPLE_EXCHANGES = {"NMS", "NGM", "NCM", "NYQ", "ASE", "PCX", "TOR", "NEO", "TSX", "NYSE", "NASDAQ"}
     _HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; MapleFolio/0.1)"}
 
     def __init__(
@@ -385,12 +505,14 @@ class MarketDataProvider:
         self.repo = repo
         self._quote_cache: dict[str, tuple[float, dict[str, float]]] = {}
         self._history_cache: dict[tuple[str, str], tuple[float, list[tuple[str, float]]]] = {}
+        self._screener_cache: tuple[float, list[dict[str, Any]]] | None = None
         self.last_data_source: str = "BASELINE"
 
     def clear_cache(self) -> None:
-        """Clear in-memory Yahoo Finance quote cache."""
+        """Clear in-memory Yahoo Finance quote and screener caches."""
         self._quote_cache.clear()
         self._history_cache.clear()
+        self._screener_cache = None
 
     def _fetch_yahoo_chart(self, symbol: str) -> dict[str, float] | None:
         """Fetch 3-month daily chart from Yahoo Finance v8 API and compute live metrics."""
@@ -490,33 +612,144 @@ class MarketDataProvider:
             self.last_data_source = "LIVE_YAHOO"
         return out
 
-    def _merged_universe_dicts(self) -> list[dict[str, Any]]:
+    def _fetch_one_screener(self, scr_id: str) -> list[dict[str, Any]]:
+        """Fetch one predefined Yahoo Finance market screener bucket."""
+        params = {"scrIds": scr_id, "count": 12}
+        try:
+            if self._http_client is not None:
+                resp = self._http_client.get(
+                    self._YAHOO_SCREENER_URL, params=params, headers=self._HEADERS, timeout=6.0
+                )
+            else:
+                with httpx.Client(timeout=6.0, follow_redirects=True) as client:
+                    resp = client.get(self._YAHOO_SCREENER_URL, params=params, headers=self._HEADERS)
+            if resp.status_code != 200:
+                return []
+            res = (resp.json().get("finance", {}).get("result") or [{}])[0]
+            return list(res.get("quotes") or [])
+        except Exception:
+            return []
+
+    def _discover_live_market_candidates(self) -> list[dict[str, Any]]:
+        """Auto-discover active/gainer/growth Wealthsimple-eligible TSX & US tickers via Yahoo screeners."""
+        if not self.settings.live_market_data:
+            return []
+        now = time.monotonic()
+        if self._screener_cache is not None and (now - self._screener_cache[0]) < self._SCREENER_TTL_SECONDS:
+            return [dict(item) for item in self._screener_cache[1]]
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            batches = list(pool.map(self._fetch_one_screener, self._SCREENER_IDS))
+
+        discovered: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for batch in batches:
+            for q in batch:
+                sym = str(q.get("symbol") or "").strip().upper()
+                exch = str(q.get("exchange") or "").strip().upper()
+                qtype = str(q.get("quoteType") or "").strip().upper()
+                price = float(q.get("regularMarketPrice") or 0.0)
+                avg_vol = float(q.get("averageDailyVolume3Month") or q.get("regularMarketVolume") or 0.0)
+                if (
+                    not sym
+                    or sym in seen
+                    or exch not in self._WEALTHSIMPLE_EXCHANGES
+                    or qtype not in {"EQUITY", "ETF"}
+                    or price < 2.0
+                    or avg_vol < 200_000
+                ):
+                    continue
+                seen.add(sym)
+                is_cad = sym.endswith((".TO", ".NE", ".V"))
+                cur = Currency.CAD if is_cad else Currency.USD
+                asset_type = AssetType.ETF if qtype == "ETF" else AssetType.STOCK
+                exch_disp = (
+                    "TSX"
+                    if sym.endswith(".TO")
+                    else ("NEO" if sym.endswith(".NE") else ("NASDAQ" if exch in {"NMS", "NGM", "NCM"} else "NYSE"))
+                )
+                w52_high = max(price, float(q.get("fiftyTwoWeekHigh") or price * 1.15))
+                w52_low = max(0.01, min(price, float(q.get("fiftyTwoWeekLow") or price * 0.75)))
+                chg_1d = float(q.get("regularMarketChangePercent") or 0.0)
+                if q.get("fiftyDayAverageChangePercent") is not None:
+                    est_3m = float(q["fiftyDayAverageChangePercent"]) * 100.0
+                else:
+                    mid = (w52_high + w52_low) / 2.0
+                    est_3m = ((price - mid) / max(mid, 0.01)) * 30.0 + chg_1d
+                est_vol = max(12.0, min(85.0, ((w52_high - w52_low) / max(price, 0.01)) * 45.0))
+                pe_raw = q.get("trailingPE")
+                div_raw = q.get("trailingAnnualDividendYield")
+                div_pct = round(float(div_raw) * 100.0, 2) if div_raw else 0.0
+                sector = str(q.get("sector") or ("Live Screener ETF" if asset_type == AssetType.ETF else "Market Screener Equity"))
+                entry = _build_catalog_entry(
+                    symbol=sym,
+                    name=str(q.get("shortName") or q.get("longName") or sym),
+                    exchange=exch_disp,
+                    asset_type=asset_type,
+                    currency=cur,
+                    sector=sector,
+                    price=round(price, 4),
+                    change_pct_3m=round(max(-45.0, min(60.0, est_3m)), 2),
+                    dividend_yield_pct=div_pct,
+                    pe_ratio=round(float(pe_raw), 2) if pe_raw else None,
+                    volatility_pct=round(est_vol, 2),
+                    avg_volume_m=round(avg_vol / 1_000_000.0, 2),
+                    source_tag="Yahoo 실시간 마켓 스크리너 발굴",
+                )
+                entry["change_pct_1d"] = round(chg_1d, 2)
+                entry["week52_low"] = round(w52_low, 4)
+                entry["week52_high"] = round(w52_high, 4)
+                entry["avg_volume_m"] = round(avg_vol / 1_000_000.0, 2)
+                entry["_from_screener"] = True
+                discovered.append(entry)
+
+        self._screener_cache = (now, discovered)
+        return [dict(item) for item in discovered]
+
+    def _merged_universe_dicts(self, include_live_screener: bool = True) -> list[dict[str, Any]]:
         merged: list[dict[str, Any]] = [dict(item) for item in _BASELINE_UNIVERSE]
         seen = {item["symbol"] for item in merged}
+        for item in _EXTENDED_WEALTHSIMPLE_CATALOG:
+            if item["symbol"] not in seen:
+                merged.append(dict(item))
+                seen.add(item["symbol"])
         if self.repo is not None:
             for custom in self.repo.list_custom_quotes():
                 if custom.symbol not in seen:
                     merged.append(custom.model_dump())
                     seen.add(custom.symbol)
+        if include_live_screener and self.settings.live_market_data:
+            for item in self._discover_live_market_candidates():
+                if item["symbol"] not in seen:
+                    merged.append(item)
+                    seen.add(item["symbol"])
+        elif self._screener_cache is not None:
+            for item in self._screener_cache[1]:
+                if item["symbol"] not in seen:
+                    merged.append(dict(item))
+                    seen.add(item["symbol"])
         return merged
 
     def list_universe(self) -> list[AssetQuote]:
-        """Return all tracked + custom stocks, ETFs, and funds enriched with live Yahoo quotes."""
-        base_items = self._merged_universe_dicts()
+        """Return broad curated + custom + live screener stocks, ETFs, and funds with Yahoo quotes."""
+        base_items = self._merged_universe_dicts(include_live_screener=True)
         if not self.settings.live_market_data:
             self.last_data_source = "BASELINE"
             return [AssetQuote.model_validate(item) for item in base_items]
 
         tradable_symbols = [
-            item["symbol"] for item in base_items if item.get("wealthsimple_tradable", True)
+            item["symbol"]
+            for item in base_items
+            if item.get("wealthsimple_tradable", True) and not item.get("_from_screener")
         ]
-        with ThreadPoolExecutor(max_workers=6) as pool:
+        with ThreadPoolExecutor(max_workers=10) as pool:
             fetched = dict(zip(tradable_symbols, pool.map(self._fetch_yahoo_chart, tradable_symbols)))
 
         live_hits = 0
         quotes: list[AssetQuote] = []
         for raw in base_items:
             data = dict(raw)
+            from_screener = bool(data.pop("_from_screener", False))
             live = fetched.get(data["symbol"])
             if live:
                 live_hits += 1
@@ -526,6 +759,8 @@ class MarketDataProvider:
                 data["week52_low"] = live["week52_low"]
                 data["week52_high"] = live["week52_high"]
                 data["volatility_pct"] = live["volatility_pct"]
+            elif from_screener:
+                live_hits += 1
             quotes.append(AssetQuote.model_validate(data))
 
         self.last_data_source = "LIVE_YAHOO" if live_hits > 0 else "BASELINE_FALLBACK"
@@ -534,9 +769,10 @@ class MarketDataProvider:
     def get_quote(self, symbol: str) -> AssetQuote | None:
         """Look up a single security quote by symbol, refreshing live price when enabled."""
         target = symbol.strip().upper()
-        for raw in self._merged_universe_dicts():
+        for raw in self._merged_universe_dicts(include_live_screener=False):
             if raw["symbol"] == target:
                 data = dict(raw)
+                data.pop("_from_screener", None)
                 if self.settings.live_market_data and data.get("wealthsimple_tradable", True):
                     live = self._fetch_yahoo_chart(target)
                     if live:
