@@ -812,11 +812,18 @@ class PaperAutoStepConfig(BaseModel):
     enabled: bool = True
     market_hours_only: bool = True
     regular_interval_minutes: int = Field(default=240, ge=15, le=1440)
-    urgent_cooldown_minutes: int = Field(default=15, ge=5, le=240)
+    urgent_cooldown_minutes: int = Field(default=60, ge=5, le=240)
+    max_urgent_steps_per_day: int = Field(default=2, ge=0, le=10)
     price_move_trigger_pct: float = Field(default=3.0, ge=1.0, le=20.0)
     last_step_at: datetime | None = None
     last_trigger_reason: str = ""
     last_market_phase: str = ""
+    urgent_steps_today: int = 0
+    urgent_steps_date: str = ""
+    last_step_prices: dict[str, float] = Field(default_factory=dict)
     live_last_step_at: datetime | None = None
     live_last_trigger_reason: str = ""
     live_last_market_phase: str = ""
+    live_urgent_steps_today: int = 0
+    live_urgent_steps_date: str = ""
+    live_last_step_prices: dict[str, float] = Field(default_factory=dict)

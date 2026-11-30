@@ -982,13 +982,17 @@ class PaperTradingLab:
             if not is_open:
                 return {"stepped": False, "reason": "market_closed", "market_status": market_msg}
 
+        today_str = open_today_utc.strftime("%Y-%m-%d")
+        if cfg.urgent_steps_date != today_str:
+            cfg.urgent_steps_date = today_str
+            cfg.urgent_steps_today = 0
+
         overview, _ = self.orchestrator.ensure_seeded_intelligence()
         usd_cad = overview.usd_cad_rate
         quotes = self.orchestrator.market_provider.list_universe()
         quote_map = {q.symbol: q for q in quotes}
         price_map = {q.symbol: q.price for q in quotes}
         phase = overview.cycle_signal.phase.value
-        all_paper_agents = [ag for sess in active for ag in sess.paper_agents]
 
         # Tier 1: Zero-cost live MTM & position-level urgent trigger check (identical algorithm to live)
         for sess in active:
@@ -1005,13 +1009,30 @@ class PaperTradingLab:
             sess.max_drawdown_pct = round(max(sess.max_drawdown_pct, dd), 2)
         self._save_active_sessions(active)
 
-        urgent_reasons = collect_hybrid_urgent_reasons(
-            agents=all_paper_agents,
+        regime_reasons = collect_hybrid_urgent_reasons(
+            agents=[],
             overview=overview,
             quote_map=quote_map,
             last_market_phase=cfg.last_market_phase,
             price_move_trigger_pct=cfg.price_move_trigger_pct,
+            last_step_prices=cfg.last_step_prices,
         )
+        affected_sessions: list[PaperTestSession] = []
+        pos_reasons: list[str] = []
+        for sess in active:
+            s_reasons = collect_hybrid_urgent_reasons(
+                agents=sess.paper_agents,
+                overview=overview,
+                quote_map=quote_map,
+                last_market_phase=phase,
+                price_move_trigger_pct=cfg.price_move_trigger_pct,
+                last_step_prices=cfg.last_step_prices,
+            )
+            if s_reasons:
+                affected_sessions.append(sess)
+                pos_reasons.extend(s_reasons)
+
+        urgent_reasons = list(dict.fromkeys(regime_reasons + pos_reasons))
         should_step, trigger, next_min = evaluate_hybrid_trigger(
             now_utc=now,
             market_hours_only=cfg.market_hours_only,
@@ -1021,6 +1042,8 @@ class PaperTradingLab:
             regular_interval_minutes=cfg.regular_interval_minutes,
             urgent_cooldown_minutes=cfg.urgent_cooldown_minutes,
             urgent_reasons=urgent_reasons,
+            urgent_steps_today=cfg.urgent_steps_today,
+            max_urgent_steps_per_day=cfg.max_urgent_steps_per_day,
         )
         if not should_step:
             cfg.last_market_phase = phase
@@ -1033,10 +1056,36 @@ class PaperTradingLab:
                 "next_regular_in_min": next_min,
             }
 
-        updated = self.step_all_forward_sessions()
+        if trigger.startswith("긴급 대응") and not regime_reasons and affected_sessions:
+            updated = [
+                s
+                for s in (self.step_forward_session(sess.session_id) for sess in affected_sessions)
+                if s is not None
+            ]
+        else:
+            updated = self.step_all_forward_sessions()
+
         cfg.last_step_at = now
         cfg.last_trigger_reason = trigger
         cfg.last_market_phase = phase
+        if trigger.startswith("긴급 대응"):
+            cfg.urgent_steps_today += 1
+
+        stepped_prices = dict(cfg.last_step_prices or {})
+        for sess in updated:
+            for ag in sess.paper_agents:
+                for pos in ag.positions:
+                    stepped_prices[pos.symbol] = float(
+                        price_map.get(pos.symbol, pos.market_price) or pos.market_price or 0.0
+                    )
+        active_syms = {
+            pos.symbol
+            for s in self.list_active_sessions()
+            if s.status == PaperTestStatus.RUNNING
+            for ag in s.paper_agents
+            for pos in ag.positions
+        }
+        cfg.last_step_prices = {k: v for k, v in stepped_prices.items() if k in active_syms}
         self.save_auto_step_config(cfg)
         self.repo.append_audit_log(
             AuditLogEntry(

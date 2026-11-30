@@ -608,6 +608,105 @@ class PaperTestLabTests(unittest.TestCase):
             # Verify no pollution of live agents
             self.assertEqual(len(repo.list_agents()), live_agents_before)
 
+    def test_urgent_auto_step_ignores_stale_daily_gain_enforces_daily_cap_and_steps_only_affected_team(self) -> None:
+        from datetime import datetime, timedelta, timezone
+        from zoneinfo import ZoneInfo
+        from services.api.orchestrator import InvestmentOrchestrator
+        from services.fund_managers.engine import FundManagerEngine
+        from services.fund_managers.paper_lab import PaperTradingLab
+        from shared.schemas import AgentPosition, AssetType, Currency, PaperAutoStepConfig
+
+        et_tz = ZoneInfo("America/Toronto")
+        wed_open = datetime(2026, 11, 25, 10, 0, tzinfo=et_tz).astimezone(timezone.utc)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            cfg = Settings(MAPLE_HOME=home, MAPLE_DRY_RUN=True, MAPLE_LIVE_MARKET_DATA=False)
+            repo = InvestmentRepository(db_path=home / "paper_urgent_fix.db", settings=cfg)
+            orch = InvestmentOrchestrator(repo=repo, settings=cfg)
+            fm_engine = FundManagerEngine(repo=repo, orchestrator=orch)
+            lab = PaperTradingLab(repo=repo, orchestrator=orch, fm_engine=fm_engine)
+
+            sess_a = lab.start_session(name="A팀", initial_capital_cad=10000.0, team_preset_id="high_alpha_growth")
+            sess_b = lab.start_session(name="B팀", initial_capital_cad=10000.0, team_preset_id="capital_shield")
+
+            # Give Team A XEQT.TO with avg_cost 34.25 and Team B CASH.TO
+            sess_a.paper_agents[0].positions = [
+                AgentPosition(
+                    symbol="XEQT.TO",
+                    name="XEQT",
+                    asset_type=AssetType.ETF,
+                    currency=Currency.CAD,
+                    quantity=10.0,
+                    avg_cost=34.25,
+                    market_price=34.25,
+                    market_value=342.5,
+                )
+            ]
+            sess_b.paper_agents[0].positions = [
+                AgentPosition(
+                    symbol="CASH.TO",
+                    name="CASH",
+                    asset_type=AssetType.FUND,
+                    currency=Currency.CAD,
+                    quantity=10.0,
+                    avg_cost=50.0,
+                    market_price=50.0,
+                    market_value=500.0,
+                )
+            ]
+            lab._save_active_sessions([sess_a, sess_b])
+
+            # Seed quote where change_pct_1d is +90% (already priced in at entry), but price vs last_step_prices only +0.3%
+            quotes = orch.market_provider.list_universe()
+            for q in quotes:
+                if q.symbol == "XEQT.TO":
+                    q.price = 34.35
+                    q.change_pct_1d = 90.0
+            orch.market_provider.list_universe = lambda: quotes  # type: ignore[method-assign]
+
+            ov_now, _ = orch.ensure_seeded_intelligence()
+            asc = PaperAutoStepConfig(
+                enabled=True,
+                market_hours_only=True,
+                regular_interval_minutes=360,
+                urgent_cooldown_minutes=60,
+                max_urgent_steps_per_day=2,
+                price_move_trigger_pct=3.0,
+                last_step_at=wed_open,
+                last_market_phase=ov_now.cycle_signal.phase.value,
+                urgent_steps_today=0,
+                urgent_steps_date=wed_open.astimezone(et_tz).strftime("%Y-%m-%d"),
+                last_step_prices={"XEQT.TO": 34.25, "CASH.TO": 50.0},
+            )
+            lab.save_auto_step_config(asc)
+
+            # 1. Stale +90% change_pct_1d must NOT re-trigger urgent step when incremental delta is +0.3%
+            calm = lab.evaluate_and_step_auto(now_override=wed_open + timedelta(minutes=70))
+            self.assertFalse(calm["stepped"])
+            self.assertEqual(calm["reason"], "interval_not_elapsed")
+
+            # 2. +5% incremental move on XEQT.TO after 60m cooldown -> steps ONLY Team A (Team B untouched)
+            for q in quotes:
+                if q.symbol == "XEQT.TO":
+                    q.price = 36.00
+            urgent1 = lab.evaluate_and_step_auto(now_override=wed_open + timedelta(minutes=75))
+            self.assertTrue(urgent1["stepped"])
+            self.assertEqual(urgent1["count"], 1)
+            self.assertEqual(lab.get_active_session(sess_a.session_id).cycles_run, 1)  # type: ignore[union-attr]
+            self.assertEqual(lab.get_active_session(sess_b.session_id).cycles_run, 0)  # type: ignore[union-attr]
+
+            # 3. Once urgent_steps_today reaches max_urgent_steps_per_day (2), further spikes are blocked
+            asc2 = lab.get_auto_step_config()
+            asc2.urgent_steps_today = 2
+            lab.save_auto_step_config(asc2)
+            for q in quotes:
+                if q.symbol == "XEQT.TO":
+                    q.price = 38.50
+            capped = lab.evaluate_and_step_auto(now_override=wed_open + timedelta(minutes=150))
+            self.assertFalse(capped["stepped"])
+            self.assertEqual(capped["reason"], "interval_not_elapsed")
+
 
 if __name__ == "__main__":
     unittest.main()

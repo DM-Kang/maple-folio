@@ -66,26 +66,31 @@ def collect_hybrid_urgent_reasons(
     quote_map: dict[str, Any],
     last_market_phase: str,
     price_move_trigger_pct: float,
+    last_step_prices: dict[str, float] | None = None,
 ) -> list[str]:
-    """Collect regime/volatility/stop-loss urgent triggers identically for live and paper."""
+    """Collect regime/incremental-move/stop-loss urgent triggers identically for live and paper."""
     phase = overview.cycle_signal.phase.value
     urgent_reasons: list[str] = []
     if phase in {"CRASH", "BREAKOUT"} and (
         (last_market_phase and last_market_phase != phase)
-        or overview.cycle_signal.crash_risk_score >= 70.0
+        or (overview.cycle_signal.crash_risk_score >= 70.0 and last_market_phase != phase)
     ):
         urgent_reasons.append(f"국면 {phase} 진입(위험 {overview.cycle_signal.crash_risk_score:.0f})")
 
+    ref_prices = last_step_prices or {}
     for ag in agents:
         if ag.status != AgentStatus.ACTIVE:
             continue
         for pos in ag.positions:
             q = quote_map.get(pos.symbol)
-            if q and abs(q.change_pct_1d) >= price_move_trigger_pct:
-                urgent_reasons.append(f"{pos.symbol} 일간 {q.change_pct_1d:+.1f}% 급변")
+            cur_px = float(q.price if q else pos.market_price or 0.0)
+            ref_px = float(ref_prices.get(pos.symbol) or pos.avg_cost or 0.0)
+            delta_pct = ((cur_px - ref_px) / ref_px * 100.0) if (ref_px > 0 and cur_px > 0) else 0.0
+            if ref_px > 0 and abs(delta_pct) >= price_move_trigger_pct:
+                urgent_reasons.append(f"{pos.symbol} 직전 대비 {delta_pct:+.1f}% 급변")
             if pos.avg_cost > 0:
-                pnl_pct = ((pos.market_price - pos.avg_cost) / pos.avg_cost) * 100.0
-                if pnl_pct <= -max(5.0, ag.max_drawdown_pct * 0.75):
+                pnl_pct = ((cur_px - pos.avg_cost) / pos.avg_cost) * 100.0 if cur_px > 0 else 0.0
+                if pnl_pct <= -max(5.0, ag.max_drawdown_pct * 0.75) and (ref_px <= 0 or delta_pct <= -1.0):
                     urgent_reasons.append(f"{pos.symbol} 손절선 근접({pnl_pct:.1f}%)")
     return urgent_reasons
 
@@ -99,8 +104,10 @@ def evaluate_hybrid_trigger(
     regular_interval_minutes: int,
     urgent_cooldown_minutes: int,
     urgent_reasons: list[str],
+    urgent_steps_today: int = 0,
+    max_urgent_steps_per_day: int = 2,
 ) -> tuple[bool, str, float]:
-    """Evaluate hybrid 2-tier trigger priority: urgent -> opening bell -> regular interval."""
+    """Evaluate hybrid 2-tier trigger priority: urgent(daily-capped) -> opening bell -> regular interval."""
     normalized_last = last_step_at
     if normalized_last is not None:
         normalized_last = (
@@ -109,7 +116,7 @@ def evaluate_hybrid_trigger(
             else normalized_last.astimezone(timezone.utc)
         )
     elapsed_min = (now_utc - normalized_last).total_seconds() / 60.0 if normalized_last is not None else 1e9
-    if urgent_reasons and elapsed_min >= urgent_cooldown_minutes:
+    if urgent_reasons and elapsed_min >= urgent_cooldown_minutes and urgent_steps_today < max_urgent_steps_per_day:
         return True, f"긴급 대응: {', '.join(list(dict.fromkeys(urgent_reasons))[:2])}", 0.0
     if market_hours_only and (normalized_last is None or normalized_last < open_today_utc):
         return True, f"정규장 시작 자동 스텝 ({market_msg})", 0.0
@@ -2269,6 +2276,11 @@ class FundManagerEngine:
                     "supervision_events": [],
                 }
 
+        today_str = open_today_utc.strftime("%Y-%m-%d")
+        if cfg.live_urgent_steps_date != today_str:
+            cfg.live_urgent_steps_date = today_str
+            cfg.live_urgent_steps_today = 0
+
         sup_events = self.supervise_all_agents()
         overview, _ = self.orchestrator.ensure_seeded_intelligence()
         quotes = self.orchestrator.market_provider.list_universe()
@@ -2282,6 +2294,7 @@ class FundManagerEngine:
             quote_map=quote_map,
             last_market_phase=cfg.live_last_market_phase,
             price_move_trigger_pct=cfg.price_move_trigger_pct,
+            last_step_prices=cfg.live_last_step_prices,
         )
         should_run, trigger, next_min = evaluate_hybrid_trigger(
             now_utc=now,
@@ -2292,6 +2305,8 @@ class FundManagerEngine:
             regular_interval_minutes=cfg.regular_interval_minutes,
             urgent_cooldown_minutes=cfg.urgent_cooldown_minutes,
             urgent_reasons=urgent_reasons,
+            urgent_steps_today=cfg.live_urgent_steps_today,
+            max_urgent_steps_per_day=cfg.max_urgent_steps_per_day,
         )
         if not should_run:
             cfg.live_last_market_phase = phase
@@ -2311,6 +2326,14 @@ class FundManagerEngine:
         cfg.live_last_step_at = now
         cfg.live_last_trigger_reason = trigger
         cfg.live_last_market_phase = phase
+        if trigger.startswith("긴급 대응"):
+            cfg.live_urgent_steps_today += 1
+        live_snap: dict[str, float] = {}
+        for ag in self.repo.list_agents():
+            for pos in ag.positions:
+                q_obj = quote_map.get(pos.symbol)
+                live_snap[pos.symbol] = float(q_obj.price if q_obj else pos.market_price or 0.0)
+        cfg.live_last_step_prices = live_snap
         self.repo.set_runtime_setting("fm_paper_auto_step_config", cfg.model_dump_json())
         self.repo.append_audit_log(
             AuditLogEntry(
