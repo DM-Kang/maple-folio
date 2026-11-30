@@ -524,7 +524,7 @@ class FundManagerTests(unittest.TestCase):
                 )
             )
 
-            # Run talent review -> fires '부진 PM', preserves 2 healthy PMs, discovers new preset
+            # Run talent review -> fires '부진 PM', auto-hires a replacement PM (keeps 3 agents), discovers new PM & Team presets
             rev_res = client.post("/api/fund-managers/chief/talent-review")
             self.assertEqual(rev_res.status_code, 200)
             rev = rev_res.json()
@@ -532,21 +532,34 @@ class FundManagerTests(unittest.TestCase):
             self.assertEqual(rev["fired_count"], 1)
             self.assertEqual(rev["fired_agents"][0]["name"], "부진 PM")
             self.assertIsNone(repo.get_agent(loser.agent_id))
-            self.assertEqual(len(repo.list_agents()), 2)
+            self.assertEqual(rev["hired_count"], 1)
+            self.assertEqual(len(repo.list_agents()), 3)
             self.assertIsNotNone(rev["discovered_preset"])
+            self.assertIsNotNone(rev["discovered_team_preset"])
             disc_id = rev["discovered_preset"]["preset_id"]
+            disc_team_id = rev["discovered_team_preset"]["team_id"]
 
-            # Discovered preset appears in preset catalog, can be hired and deleted
+            # Discovered PM preset appears in preset catalog, can be hired and deleted
             presets = client.get("/api/fund-managers/presets").json()["presets"]
             disc_entry = next(p for p in presets if p["preset_id"] == disc_id)
             self.assertTrue(disc_entry["discovered_by_chief"])
 
-            hired = client.post(f"/api/fund-managers/presets/{disc_id}/add")
-            self.assertEqual(hired.status_code, 200)
-            self.assertEqual(len(repo.list_agents()), 3)
-
             del_p = client.delete(f"/api/fund-managers/presets/{disc_id}")
             self.assertEqual(del_p.status_code, 200)
+
+            # Discovered Team preset appears in team_presets, can be applied and deleted
+            fm_state = client.get("/api/fund-managers").json()
+            disc_team = next(t for t in fm_state["team_presets"] if t["team_id"] == disc_team_id)
+            self.assertTrue(disc_team["discovered_by_chief"])
+
+            applied = client.post(
+                f"/api/fund-managers/team-presets/{disc_team_id}/apply",
+                json={"total_budget_cad": 10000.0, "mode": "add"},
+            )
+            self.assertEqual(applied.status_code, 200)
+
+            del_tp = client.delete(f"/api/fund-managers/team-presets/{disc_team_id}")
+            self.assertEqual(del_tp.status_code, 200)
 
             # Non-forced review immediately afterward skips because interval has not elapsed
             from services.api.orchestrator import InvestmentOrchestrator

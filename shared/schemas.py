@@ -473,6 +473,8 @@ class ChiefAgentConfig(BaseModel):
     fire_min_age_days: int = Field(default=7, ge=0, le=365)
     min_active_agents: int = Field(default=2, ge=1, le=20)
     auto_discover_presets: bool = True
+    auto_hire_replacements: bool = True
+    auto_discover_team_presets: bool = True
     last_talent_review_at: datetime | None = None
     cycle_interval_seconds: int = Field(default=120, ge=15, le=3600)
     custom_instructions: str = ""

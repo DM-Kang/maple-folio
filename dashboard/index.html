@@ -1277,11 +1277,13 @@
                 <strong style="font-size:13.5px;">${t.name}</strong>
                 <div style="display:flex;gap:4px;flex-wrap:wrap;">
                   <span class="badge ${rs.badge}">${rs.label}</span>
+                  ${t.discovered_by_chief ? '<span class="badge amber">CIO 발굴</span>' : ''}
                   ${instCount > 0 ? `<span class="badge green">운용 중 ${instCount}팀</span>` : (t.is_active_team ? '<span class="badge green">현재 구성</span>' : '')}
                 </div>
               </div>
               <div style="font-size:11.5px;color:#7dd3fc;margin-top:3px;">${t.subtitle}</div>
               <div style="font-size:11.5px;color:var(--muted);margin-top:4px;line-height:1.45;">${t.description}</div>
+              ${t.discovery_rationale ? `<div style="font-size:11px;color:#fcd34d;margin-top:3px;">발굴 사유: ${t.discovery_rationale}</div>` : ''}
               <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:7px;">${memberPills}</div>
               <div style="font-size:11px;color:#cbd5e1;margin-top:6px;">
                 대장 ${co.strictness || ''} · 전역MDD ${co.global_max_drawdown_pct ?? ''}% · 트레일링스탑 ${do_.trailing_stop_pct ?? ''}% · 일한도 ${do_.max_firm_trades_per_day ?? ''}건
@@ -1290,6 +1292,7 @@
             <div style="display:flex;gap:6px;">
               <button class="approve" style="flex:1;" onclick="applyTeamPreset('${t.team_id}', '${escapedName}', 'add')">+ 동시 운용 추가</button>
               <button class="primary" onclick="applyTeamPreset('${t.team_id}', '${escapedName}', 'replace')">단독 전환</button>
+              ${t.discovered_by_chief ? `<button style="padding:4px 8px;" onclick="deleteDiscoveredTeamPreset('${t.team_id}')">삭제</button>` : ''}
             </div>
           </div>
         `;
@@ -1570,14 +1573,22 @@
     async function runTalentReviewNow() {
       const res = await api('/api/fund-managers/chief/talent-review', { method: 'POST' });
       const discName = res.discovered_preset ? res.discovered_preset.name : '없음';
-      showToast(`정기 인사평가 완료: 해고 ${res.fired_count}명 · 신규 발굴 프리셋 '${discName}'`);
-      await Promise.all([loadFundManagers(false), loadAudit()]);
+      const discTeamName = res.discovered_team_preset ? res.discovered_team_preset.name : '없음';
+      const paperRepCount = res.paper_replacements ? (res.paper_replacements.replaced_count || 0) : 0;
+      showToast(`정기 인사평가 완료: 해고 ${res.fired_count}명 · 자동채용 ${res.hired_count || 0}명 (모의교체 ${paperRepCount}명) | 신규 PM '${discName}' · 신규 팀 '${discTeamName}'`);
+      await Promise.all([loadFundManagers(false), loadPaperLab(), loadAudit()]);
     }
 
     async function deleteDiscoveredPreset(presetId) {
       await api(`/api/fund-managers/presets/${presetId}`, { method: 'DELETE' });
       showToast('발굴된 프리셋을 라이브러리에서 삭제했습니다.');
       await loadFundManagers(false);
+    }
+
+    async function deleteDiscoveredTeamPreset(teamId) {
+      await api(`/api/fund-managers/team-presets/${teamId}`, { method: 'DELETE' });
+      showToast('발굴된 팀 프리셋을 삭제했습니다.');
+      await Promise.all([loadFundManagers(false), loadPaperLab()]);
     }
 
     async function saveDeskConfig() {

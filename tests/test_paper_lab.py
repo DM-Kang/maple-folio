@@ -556,6 +556,58 @@ class PaperTestLabTests(unittest.TestCase):
                             f"PM {ag.name} over-concentrated in {pos.symbol}: {held_val}/{ag.total_value}",
                         )
 
+    def test_paper_session_auto_fires_and_replaces_underperforming_pm(self) -> None:
+        from services.api.orchestrator import InvestmentOrchestrator
+        from services.fund_managers.engine import FundManagerEngine
+        from services.fund_managers.paper_lab import PaperTradingLab
+        from shared.schemas import AgentPosition, AgentStatus, AssetType, Currency
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            cfg = Settings(MAPLE_HOME=home, MAPLE_DRY_RUN=True, MAPLE_LIVE_MARKET_DATA=False)
+            repo = InvestmentRepository(db_path=home / "paper_replace.db", settings=cfg)
+            orch = InvestmentOrchestrator(repo=repo, settings=cfg)
+            fm_engine = FundManagerEngine(repo=repo, orchestrator=orch)
+            lab = PaperTradingLab(repo=repo, orchestrator=orch, fm_engine=fm_engine)
+
+            sess = lab.start_session(name="모의 교체 테스트", initial_capital_cad=10000.0, team_preset_id="capital_shield")
+            loser = sess.paper_agents[0]
+            orig_name = loser.name
+            loser.status = AgentStatus.SUSPENDED_BY_CHIEF
+            loser.cash_balance = 500.0
+            loser.peak_value = loser.allocated_budget
+            loser.positions = [
+                AgentPosition(
+                    symbol="XEQT.TO",
+                    name="iShares Core Equity ETF",
+                    asset_type=AssetType.ETF,
+                    currency=Currency.CAD,
+                    quantity=10.0,
+                    avg_cost=100.0,
+                    market_price=34.25,
+                    market_value=342.5,
+                    unrealized_pnl=-657.5,
+                )
+            ]
+            loser.total_value = 842.5
+            loser.return_pct = -81.28
+            lab._save_active_session(sess)
+
+            live_agents_before = len(repo.list_agents())
+            rep = lab.run_paper_talent_review()
+            self.assertTrue(rep["ran"])
+            self.assertEqual(rep["replaced_count"], 1)
+            self.assertEqual(rep["replacements"][0]["fired_agent"], orig_name)
+
+            updated = lab.get_active_session(sess.session_id)
+            assert updated is not None
+            self.assertEqual(len(updated.paper_agents), len(sess.paper_agents))
+            self.assertNotEqual(updated.paper_agents[0].name, orig_name)
+            self.assertEqual(updated.paper_agents[0].status, AgentStatus.ACTIVE)
+            self.assertEqual(updated.paper_agents[0].positions, [])
+            # Verify no pollution of live agents
+            self.assertEqual(len(repo.list_agents()), live_agents_before)
+
 
 if __name__ == "__main__":
     unittest.main()

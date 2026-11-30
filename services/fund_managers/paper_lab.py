@@ -366,7 +366,7 @@ class PaperTradingLab:
             }
         elif team_preset_id.strip():
             pid = team_preset_id.strip()
-            preset_team = next((t for t in TEAM_PRESET_CATALOG if t["team_id"] == pid), None)
+            preset_team = next((t for t in self.fm_engine._all_team_presets() if t["team_id"] == pid), None)
             if preset_team is None:
                 raise KeyError(f"Unknown team preset: {pid}")
             preset_map = {str(p["preset_id"]): p for p in self.fm_engine._all_presets()}
@@ -614,7 +614,7 @@ class PaperTradingLab:
             return chief, desk
         if tid.startswith("preset:"):
             pid = tid[len("preset:") :]
-            preset_team = next((t for t in TEAM_PRESET_CATALOG if t["team_id"] == pid), None)
+            preset_team = next((t for t in self.fm_engine._all_team_presets() if t["team_id"] == pid), None)
             if preset_team is None:
                 return chief, desk
             co = preset_team["chief_overrides"]
@@ -712,7 +712,7 @@ class PaperTradingLab:
                 except KeyError:
                     continue
         else:
-            for preset in TEAM_PRESET_CATALOG:
+            for preset in self.fm_engine._all_team_presets():
                 pkey = f"preset:{preset['team_id']}"
                 if pkey in existing_running_team_ids:
                     continue
@@ -803,6 +803,11 @@ class PaperTradingLab:
         session.max_drawdown_pct = round(max(session.max_drawdown_pct, dd), 2)
         session.cycles_run += 1
 
+        if chief.talent_review_enabled and chief.auto_hire_replacements and session.cycles_run >= 2:
+            self._replace_paper_session_underperformers(session, chief, price_map, usd_cad, phase)
+            total_eq = round(sum(a.total_value for a in session.paper_agents), 2)
+            session.current_equity_cad = total_eq
+
         bench_q = self.orchestrator.market_provider.get_quote(session.benchmark_symbol)
         bench_now = bench_q.price if bench_q else session.benchmark_start_price
         bench_eq = (
@@ -823,6 +828,126 @@ class PaperTradingLab:
 
         self._save_active_session(session)
         return session
+
+    def _replace_paper_session_underperformers(
+        self,
+        session: PaperTestSession,
+        chief: Any,
+        price_map: dict[str, float],
+        usd_cad: float,
+        phase: str,
+    ) -> list[dict[str, Any]]:
+        """Liquidate and auto-replace severely underperforming or suspended PMs inside a paper session."""
+        if len(session.paper_agents) <= 1 or not chief.talent_review_enabled:
+            return []
+
+        replacements: list[dict[str, Any]] = []
+        all_presets = self.fm_engine._all_presets()
+        prioritized = sorted(all_presets, key=lambda p: (0 if p.get("discovered_by_chief") else 1))
+        used_names = {a.name for a in session.paper_agents}
+
+        for idx, ag in enumerate(list(session.paper_agents)):
+            suspended_loser = ag.status == AgentStatus.SUSPENDED_BY_CHIEF and ag.return_pct < 0.0
+            poor_return = session.cycles_run >= 6 and ag.return_pct <= chief.fire_return_threshold_pct
+            if not (suspended_loser or poor_return):
+                continue
+
+            fired_name = ag.name
+            fired_ret = ag.return_pct
+            reason_tag = (
+                f"모의투자 대장 자동 해고 교체 (수익률 {fired_ret:+.2f}%, 상태 {ag.status.value})"
+            )
+            for pos in list(ag.positions):
+                if pos.quantity <= 0:
+                    continue
+                px = float(price_map.get(pos.symbol, pos.market_price) or pos.market_price)
+                self._execute_virtual_trade(
+                    session=session,
+                    agent=ag,
+                    symbol=pos.symbol,
+                    name=pos.name,
+                    asset_type=pos.asset_type,
+                    currency=pos.currency,
+                    side=OrderSide.SELL,
+                    qty=pos.quantity,
+                    price=px,
+                    usd_cad_rate=usd_cad,
+                    market_phase=phase,
+                    rationale=reason_tag,
+                    sim_dt=utc_now(),
+                    sim_label=f"Talent Replace C#{session.cycles_run}",
+                )
+            self._recalc_agent_equity(ag, price_map, usd_cad)
+
+            chosen = next((p for p in prioritized if str(p["name"]) not in used_names), None)
+            if chosen is None and prioritized:
+                chosen = next((p for p in prioritized if str(p["name"]) != fired_name), prioritized[0])
+            if chosen is None:
+                continue
+
+            new_ag = self.fm_engine._build_agent_from_preset(chosen)
+            transfer_cad = round(max(100.0, float(ag.total_value or ag.allocated_budget)), 2)
+            new_ag.allocated_budget = transfer_cad
+            new_ag.cash_balance = transfer_cad
+            new_ag.total_value = transfer_cad
+            new_ag.peak_value = transfer_cad
+            new_ag.budget_currency = Currency.CAD
+            new_ag.team_id = ag.team_id
+            new_ag.team_name = ag.team_name
+            if ag.ai_provider and ag.ai_provider != "deterministic":
+                new_ag.ai_provider = ag.ai_provider
+                new_ag.ai_model = ag.ai_model
+            session.paper_agents[idx] = new_ag
+            used_names.add(new_ag.name)
+            replacements.append(
+                {
+                    "session_id": session.session_id,
+                    "team_name": session.team_name or session.name,
+                    "fired_agent": fired_name,
+                    "fired_return_pct": fired_ret,
+                    "hired_agent": new_ag.name,
+                    "transfer_budget_cad": transfer_cad,
+                }
+            )
+            self.repo.append_audit_log(
+                AuditLogEntry(
+                    event_type="PAPER_PM_REPLACED",
+                    symbol=new_ag.name,
+                    summary=f"[모의투자 자동 교체] {session.team_name or session.name}: '{fired_name}'({fired_ret:+.2f}%) 해고 → '{new_ag.name}' (${transfer_cad:,.2f} CAD) 채용",
+                )
+            )
+        return replacements
+
+    def run_paper_talent_review(self) -> dict[str, Any]:
+        """Evaluate all running Paper Test sessions and replace suspended/underperforming PMs."""
+        active = [s for s in self.list_active_sessions() if s.status == PaperTestStatus.RUNNING]
+        if not active:
+            return {"ran": False, "replaced_count": 0, "replacements": []}
+
+        chief = self.repo.get_chief_config()
+        if not chief.talent_review_enabled:
+            return {"ran": False, "replaced_count": 0, "replacements": []}
+
+        overview, _ = self.orchestrator.ensure_seeded_intelligence()
+        usd_cad = overview.usd_cad_rate
+        quotes = self.orchestrator.market_provider.list_universe()
+        price_map = {q.symbol: q.price for q in quotes}
+        phase = overview.cycle_signal.phase.value
+        all_replacements: list[dict[str, Any]] = []
+
+        for sess in active:
+            for ag in sess.paper_agents:
+                self._recalc_agent_equity(ag, price_map, usd_cad)
+            rep = self._replace_paper_session_underperformers(sess, chief, price_map, usd_cad, phase)
+            if rep:
+                sess.current_equity_cad = round(sum(a.total_value for a in sess.paper_agents), 2)
+                self._save_active_session(sess)
+                all_replacements.extend(rep)
+        return {
+            "ran": True,
+            "replaced_count": len(all_replacements),
+            "replacements": all_replacements,
+        }
 
     def step_all_forward_sessions(self) -> list[PaperTestSession]:
         """Advance every currently running concurrent live Paper Test session by one cycle."""
@@ -973,7 +1098,7 @@ class PaperTradingLab:
 
         rows: list[dict[str, Any]] = []
         completed_objs: dict[str, PaperTestSession] = {}
-        preset_risk_map = {f"preset:{p['team_id']}": str(p["risk_profile"]) for p in TEAM_PRESET_CATALOG}
+        preset_risk_map = {f"preset:{p['team_id']}": str(p["risk_profile"]) for p in self.fm_engine._all_team_presets()}
 
         for s in list(active):
             res = self.finish_session(apply_learning=False, session_id=s.session_id)
@@ -1558,7 +1683,7 @@ class PaperTradingLab:
                     }
                 )
         else:
-            for preset in TEAM_PRESET_CATALOG:
+            for preset in self.fm_engine._all_team_presets():
                 targets.append(
                     {
                         "team_id": "",

@@ -384,13 +384,23 @@ def create_app(
                     if not ps_live.emergency_stop:
                         review_res = await asyncio.to_thread(fm_engine.run_talent_review, False)
                         if review_res.get("ran"):
+                            paper_rep = await asyncio.to_thread(paper_lab.run_paper_talent_review)
                             _broadcast_event({"type": "fund_managers_updated", "updated_at": utc_now().isoformat()})
-                            if review_res.get("fired_count", 0) > 0 or review_res.get("discovered_preset"):
+                            if paper_rep.get("replaced_count", 0) > 0:
+                                _broadcast_event({"type": "paper_lab_updated", "updated_at": utc_now().isoformat()})
+                            if (
+                                review_res.get("fired_count", 0) > 0
+                                or review_res.get("hired_count", 0) > 0
+                                or review_res.get("discovered_preset")
+                                or review_res.get("discovered_team_preset")
+                            ):
                                 disc_name = (review_res.get("discovered_preset") or {}).get("name", "-")
+                                disc_team_name = (review_res.get("discovered_team_preset") or {}).get("name", "-")
                                 await asyncio.to_thread(
                                     notifier.send_alert,
                                     "대장 CIO 정기 인사평가 완료",
-                                    f"해고된 부진 PM: {review_res.get('fired_count', 0)}명 | 신규 발굴 프리셋: {disc_name}",
+                                    f"해고 {review_res.get('fired_count', 0)}명 · 자동채용 {review_res.get('hired_count', 0)}명 | "
+                                    f"신규 PM: {disc_name} | 신규 팀: {disc_team_name}",
                                 )
 
                     if not ps_live.emergency_stop:
@@ -853,11 +863,23 @@ def create_app(
         _broadcast_event({"type": "fund_managers_updated", "updated_at": utc_now().isoformat()})
         return {"deleted": True, "preset_id": preset_id}
 
+    @app.delete("/api/fund-managers/team-presets/{team_id}")
+    def delete_discovered_team_preset_route(team_id: str) -> dict[str, Any]:
+        """Delete a Chief-discovered team preset from the team catalog."""
+        if not fm_engine.delete_discovered_team_preset(team_id):
+            raise HTTPException(status_code=404, detail=f"Discovered team preset not found: {team_id}")
+        _broadcast_event({"type": "fund_managers_updated", "updated_at": utc_now().isoformat()})
+        return {"deleted": True, "team_id": team_id}
+
     @app.post("/api/fund-managers/chief/talent-review")
     def run_chief_talent_review() -> dict[str, Any]:
-        """Trigger Chief CIO performance evaluation, underperformer firing, and preset discovery now."""
+        """Trigger Chief CIO performance evaluation, underperformer firing, auto-hiring, and preset/team discovery now."""
         res = fm_engine.run_talent_review(force=True)
+        paper_rep = paper_lab.run_paper_talent_review()
+        res["paper_replacements"] = paper_rep
         _broadcast_event({"type": "fund_managers_updated", "updated_at": utc_now().isoformat()})
+        if paper_rep.get("replaced_count", 0) > 0:
+            _broadcast_event({"type": "paper_lab_updated", "updated_at": utc_now().isoformat()})
         return res
 
     @app.put("/api/fund-managers/chief")
