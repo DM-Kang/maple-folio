@@ -515,6 +515,47 @@ class PaperTestLabTests(unittest.TestCase):
             # Confirm sandbox isolation: no supervision events polluted the live repository
             self.assertEqual(len(repo.list_supervision_events(50)), real_events_before)
 
+    def test_team_diversification_prevents_single_symbol_concentration(self) -> None:
+        from services.api.orchestrator import InvestmentOrchestrator
+        from services.fund_managers.engine import FundManagerEngine
+        from services.fund_managers.paper_lab import PaperTradingLab
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            cfg = Settings(MAPLE_HOME=home, MAPLE_DRY_RUN=True, MAPLE_LIVE_MARKET_DATA=False)
+            repo = InvestmentRepository(db_path=home / "paper_div.db", settings=cfg)
+            orch = InvestmentOrchestrator(repo=repo, settings=cfg)
+            fm_engine = FundManagerEngine(repo=repo, orchestrator=orch)
+            lab = PaperTradingLab(repo=repo, orchestrator=orch, fm_engine=fm_engine)
+
+            sess = lab.start_session(name="분산투자 테스트", initial_capital_cad=10000.0, team_preset_id="high_alpha_growth")
+            for _ in range(3):
+                sess = lab.step_forward_session(sess.session_id)
+                assert sess is not None
+
+            usd_cad = orch.market_provider.get_usd_cad_rate()
+            metrics = lab._compute_paper_firm_metrics(sess.paper_agents, usd_cad)
+            sym_pcts = metrics["symbol_exposure_pct"]
+            self.assertGreaterEqual(len(sym_pcts), 2, f"Expected diversified holdings >= 2 symbols, got {sym_pcts}")
+            self.assertLessEqual(
+                max(sym_pcts.values()),
+                30.5,
+                f"Single symbol concentration exceeded 30.5% cap: {sym_pcts}",
+            )
+            for ag in sess.paper_agents:
+                for pos in ag.positions:
+                    if pos.symbol == "CASH.TO":
+                        continue
+                    held_val = fm_engine._quote_price_in_currency(
+                        pos.market_value, pos.currency, ag.budget_currency, usd_cad
+                    )
+                    if ag.total_value > 0:
+                        self.assertLessEqual(
+                            (held_val / ag.total_value) * 100.0,
+                            30.5,
+                            f"PM {ag.name} over-concentrated in {pos.symbol}: {held_val}/{ag.total_value}",
+                        )
+
 
 if __name__ == "__main__":
     unittest.main()

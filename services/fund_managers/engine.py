@@ -430,7 +430,7 @@ TEAM_PRESET_CATALOG: list[dict[str, Any]] = [
             "fire_return_threshold_pct": -6.0,
         },
         "desk_overrides": {
-            "firm_max_single_symbol_pct": 30.0,
+            "firm_max_single_symbol_pct": 26.0,
             "firm_max_factor_pct": 50.0,
             "firm_max_volatility_pct": 26.0,
             "crash_buy_freeze_threshold": 60.0,
@@ -463,8 +463,8 @@ TEAM_PRESET_CATALOG: list[dict[str, Any]] = [
             "fire_return_threshold_pct": -12.0,
         },
         "desk_overrides": {
-            "firm_max_single_symbol_pct": 45.0,
-            "firm_max_factor_pct": 70.0,
+            "firm_max_single_symbol_pct": 30.0,
+            "firm_max_factor_pct": 60.0,
             "firm_max_volatility_pct": 45.0,
             "crash_buy_freeze_threshold": 78.0,
             "crash_liquidation_threshold": 88.0,
@@ -496,7 +496,7 @@ TEAM_PRESET_CATALOG: list[dict[str, Any]] = [
             "fire_return_threshold_pct": -5.0,
         },
         "desk_overrides": {
-            "firm_max_single_symbol_pct": 28.0,
+            "firm_max_single_symbol_pct": 25.0,
             "firm_max_factor_pct": 45.0,
             "firm_max_volatility_pct": 22.0,
             "crash_buy_freeze_threshold": 55.0,
@@ -801,18 +801,39 @@ class FundManagerEngine:
             s += (rec.breakdown.risk_quality - 60.0) * 0.35
             if rec.asset_type in {AssetType.ETF, AssetType.FUND}:
                 s += 6.0
+            if rec.symbol in {"XEQT.TO", "VFV.TO"}:
+                s += 4.0
+        elif p == AgentPersonality.BALANCED:
+            if rec.symbol in {"XEQT.TO", "VFV.TO"}:
+                s += 4.0
         elif p == AgentPersonality.AGGRESSIVE:
-            s += (rec.breakdown.technical - 60.0) * 0.45
+            s += (rec.breakdown.technical - 60.0) * 0.50
             if rec.asset_type == AssetType.STOCK:
-                s += 5.0
+                s += 9.0
+            if rec.symbol in {"QQQM", "VFV.TO", "XEQT.TO"}:
+                s += 7.0
+            if rec.symbol == "CASH.TO":
+                s -= 15.0
+            elif rec.symbol == "XEI.TO":
+                s -= 10.0
+            elif rec.symbol == "ZEB.TO":
+                s -= 6.0
         elif p == AgentPersonality.INCOME_DIVIDEND:
             s += rec.dividend_yield_pct * 3.0
             if rec.us_withholding_tax_applies:
                 s -= 8.0
         elif p == AgentPersonality.VALUE_CONTRARIAN:
-            s += (rec.breakdown.fundamental - 60.0) * 0.45
+            s += (rec.breakdown.fundamental - 60.0) * 0.50
+            if rec.symbol in {"RY.TO", "ZEB.TO", "XEQT.TO", "VFV.TO"}:
+                s += 4.5
         elif p == AgentPersonality.MOMENTUM_TREND:
-            s += (rec.breakdown.technical - 60.0) * 0.50
+            s += (rec.breakdown.technical - 60.0) * 0.55
+            if rec.symbol in {"QQQM", "VFV.TO", "XEQT.TO", "SHOP.TO", "MSFT", "NVDA"}:
+                s += 6.0
+            if rec.symbol == "CASH.TO":
+                s -= 12.0
+            elif rec.symbol == "XEI.TO":
+                s -= 6.0
         elif p == AgentPersonality.DEFENSIVE_HEDGE:
             if rec.symbol == "CASH.TO" or rec.breakdown.risk_quality >= 75.0:
                 s += 14.0
@@ -866,10 +887,12 @@ class FundManagerEngine:
         overview: MarketOverview,
         recs: list[Recommendation],
         usd_cad_rate: float,
+        firm_metrics: dict[str, Any] | None = None,
+        desk_override: InstitutionalDeskConfig | None = None,
     ) -> dict[str, Any] | None:
         """Let a subordinate agent autonomously pick a BUY or SELL candidate within its budget."""
         rec_map = {r.symbol: r for r in recs}
-        desk = self.repo.get_desk_config()
+        desk = desk_override or self.repo.get_desk_config()
         chief = self.repo.get_chief_config()
         sig = overview.cycle_signal
         now_naive = utc_now().replace(tzinfo=None)
@@ -912,7 +935,10 @@ class FundManagerEngine:
                 desk.crash_guard_enabled
                 and sig.crash_risk_score >= desk.crash_buy_freeze_threshold
                 and pos.symbol != "CASH.TO"
-                and (pos.asset_type == AssetType.STOCK or (rec is not None and rec.volatility_pct >= 22.0))
+                and (
+                    pos.asset_type == AssetType.STOCK
+                    or ((pos_q := self.orchestrator.market_provider.get_quote(pos.symbol)) is not None and pos_q.volatility_pct >= 22.0)
+                )
             ):
                 should_sell = True
                 sell_ratio = 0.30
@@ -978,6 +1004,15 @@ class FundManagerEngine:
         overheat_fomo = sig.overheat_score >= desk.overheat_fomo_threshold
         is_breakout = sig.surge_score >= desk.surge_breakout_threshold and sig.crash_risk_score < 40.0
 
+        team_total_cad = float((firm_metrics or {}).get("total_equity_cad", 0.0))
+        team_sym_cad: dict[str, float] = (firm_metrics or {}).get("symbol_values_cad", {}) or {}
+        held_map_budget: dict[str, float] = {
+            pos.symbol: self._quote_price_in_currency(
+                pos.market_value, pos.currency, agent.budget_currency, usd_cad_rate
+            )
+            for pos in agent.positions
+        }
+
         candidates: list[tuple[float, Recommendation]] = []
         for rec in recs:
             if not rec.tfsa_eligible or not rec.wealthsimple_tradable:
@@ -997,8 +1032,18 @@ class FundManagerEngine:
             adj = self._personality_adjusted_score(agent, rec)
             if is_breakout and rec.symbol != "CASH.TO":
                 adj = round(min(100.0, adj + 3.0), 1)
+            # Soft diversification penalty so PMs & teammates spread across multiple holdings
+            if len(recs) > 1:
+                if agent.total_value > 0:
+                    held_pct = held_map_budget.get(rec.symbol, 0.0) / agent.total_value
+                    if held_pct > 0:
+                        adj -= min(12.0, held_pct * 30.0)
+                if team_total_cad > 0:
+                    team_pct = float(team_sym_cad.get(rec.symbol, 0.0)) / team_total_cad
+                    if team_pct >= 0.12:
+                        adj -= min(10.0, (team_pct - 0.10) * 35.0)
             if adj >= agent.min_recommendation_score:
-                candidates.append((adj, rec))
+                candidates.append((round(adj, 1), rec))
 
         candidates.sort(key=lambda pair: pair[0], reverse=True)
         if not candidates:
@@ -1011,22 +1056,41 @@ class FundManagerEngine:
         if max_trade_budget <= 10.0:
             return None
 
-        # Prefer diversifying slightly if already holding top symbol above 50% of budget
+        # Enforce both per-PM diversification cap (28%) and team-wide concentration cap
         for adj_score, rec in candidates:
-            existing = next((p for p in agent.positions if p.symbol == rec.symbol), None)
-            if existing:
-                held_val = self._quote_price_in_currency(
-                    existing.market_value, existing.currency, agent.budget_currency, usd_cad_rate
-                )
-                if agent.total_value > 0 and (held_val / agent.total_value) > 0.55 and len(candidates) > 1:
-                    continue
-
-            eff_budget = max_trade_budget * (0.5 if (overheat_fomo and rec.symbol != "CASH.TO") else 1.0)
             unit_price_in_budget = self._quote_price_in_currency(
                 rec.current_price, rec.currency, agent.budget_currency, usd_cad_rate
             )
             if unit_price_in_budget <= 0:
                 continue
+
+            held_val = held_map_budget.get(rec.symbol, 0.0)
+            eff_budget = max_trade_budget * (0.5 if (overheat_fomo and rec.symbol != "CASH.TO") else 1.0)
+            if len(candidates) > 1 and agent.total_value > 0:
+                pm_cap_ratio = (
+                    0.45
+                    if (
+                        rec.symbol == "CASH.TO"
+                        and (crash_buy_freeze or overview.regime == MarketRegime.RISK_OFF)
+                    )
+                    else 0.28
+                )
+                remaining_pm_room = max(0.0, agent.total_value * pm_cap_ratio - held_val)
+                if remaining_pm_room < unit_price_in_budget:
+                    continue
+                eff_budget = min(eff_budget, remaining_pm_room)
+
+            if team_total_cad > 0 and float(team_sym_cad.get(rec.symbol, 0.0)) > 0:
+                cur_team_val = float(team_sym_cad.get(rec.symbol, 0.0))
+                max_team_val = team_total_cad * (desk.firm_max_single_symbol_pct / 100.0)
+                remaining_team_cad = max(0.0, max_team_val - cur_team_val)
+                remaining_team_budget = self._quote_price_in_currency(
+                    remaining_team_cad, Currency.CAD, agent.budget_currency, usd_cad_rate
+                )
+                if remaining_team_budget < unit_price_in_budget:
+                    continue
+                eff_budget = min(eff_budget, remaining_team_budget)
+
             qty = float(math.floor(eff_budget / unit_price_in_budget))
             if qty < 1.0:
                 continue
@@ -1121,6 +1185,7 @@ class FundManagerEngine:
         chief: ChiefAgentConfig,
         proposal: dict[str, Any],
         overview: MarketOverview,
+        desk_override: InstitutionalDeskConfig | None = None,
     ) -> tuple[ChiefDecision, str]:
         """Subordinate requests Chief CIO's opinion and approval before execution."""
         side: OrderSide = proposal["side"]
@@ -1129,7 +1194,7 @@ class FundManagerEngine:
         symbol: str = proposal["symbol"]
 
         # Deterministic Chief Risk & CRA Gate
-        desk = self.repo.get_desk_config()
+        desk = desk_override or self.repo.get_desk_config()
         if desk.cra_anti_daytrading_enabled:
             if desk.block_same_day_roundtrip and self._has_same_day_opposite_trade(symbol, side):
                 return (
@@ -1356,15 +1421,17 @@ class FundManagerEngine:
         )
         return max(count, firm_trades_today)
 
-    def compute_firm_metrics(self, usd_cad_rate: float) -> dict[str, Any]:
+    def compute_firm_metrics(
+        self, usd_cad_rate: float, agents: list[FundManagerAgent] | None = None
+    ) -> dict[str, Any]:
         """Compute cross-PM firm-wide exposure, AUM in CAD, and CRA trade frequency totals."""
-        agents = self.repo.list_agents()
+        target_agents = agents if agents is not None else self.repo.list_agents()
         total_allocated_cad = 0.0
         total_equity_cad = 0.0
         firm_trades_today = 0
         symbol_val_cad: dict[str, float] = {}
 
-        for ag in agents:
+        for ag in target_agents:
             total_allocated_cad += self._quote_price_in_currency(
                 ag.allocated_budget, ag.budget_currency, Currency.CAD, usd_cad_rate
             )
@@ -1395,6 +1462,7 @@ class FundManagerEngine:
             else 0.0
         )
         firm_trades_30d = self._count_firm_trades_30d(firm_trades_today)
+        xray = self.compute_overlap_xray(usd_cad_rate, agents=target_agents)
         return {
             "total_allocated_cad": round(total_allocated_cad, 2),
             "total_equity_cad": round(total_equity_cad, 2),
@@ -1403,6 +1471,7 @@ class FundManagerEngine:
             "firm_trades_30d": firm_trades_30d,
             "symbol_exposure_pct": exposure_pct,
             "symbol_values_cad": {k: round(v, 2) for k, v in symbol_val_cad.items()},
+            "factor_exposure_pct": xray["factor_exposure_pct"],
             "top_symbol": top_symbol,
             "top_symbol_pct": top_symbol_pct,
         }
@@ -1492,12 +1561,14 @@ class FundManagerEngine:
         "CASH.TO": {"CASH_SAFE": 1.0},
     }
 
-    def compute_overlap_xray(self, usd_cad_rate: float) -> dict[str, Any]:
+    def compute_overlap_xray(
+        self, usd_cad_rate: float, agents: list[FundManagerAgent] | None = None
+    ) -> dict[str, Any]:
         """Quantify hidden cross-PM & ETF underlying factor overlap across the firm."""
-        agents = self.repo.list_agents()
+        target_agents = agents if agents is not None else self.repo.list_agents()
         total_equity_cad = 0.0
         factor_cad: dict[str, float] = {}
-        for ag in agents:
+        for ag in target_agents:
             total_equity_cad += self._quote_price_in_currency(
                 ag.total_value, ag.budget_currency, Currency.CAD, usd_cad_rate
             )
@@ -1632,19 +1703,15 @@ class FundManagerEngine:
                     f"{symbol} 변동성({quote.volatility_pct:.1f}%)이 허용 한도({desk.firm_max_volatility_pct:.1f}%)를 초과합니다.",
                 )
 
-            if post_pct >= desk.firm_max_single_symbol_pct * 0.8:
-                return (
-                    DeskVerdict.WARN,
-                    f"[리스크 주의] 팀 합산 {symbol} 비중이 {post_pct:.1f}%로 상한({desk.firm_max_single_symbol_pct:.1f}%)에 근접했습니다.",
-                )
-
-            # Hidden ETF / factor correlation X-Ray check
-            xray = self.compute_overlap_xray(usd_cad_rate)
+            # Hidden ETF / factor correlation X-Ray check (must execute before non-blocking WARN)
+            factor_exposure = firm_metrics.get("factor_exposure_pct")
+            if factor_exposure is None:
+                factor_exposure = self.compute_overlap_xray(usd_cad_rate)["factor_exposure_pct"]
             sym_factors = self._FACTOR_MAP.get(symbol, {"GLOBAL_BROAD": 1.0})
             for factor, ratio in sym_factors.items():
                 if factor == "CASH_SAFE":
                     continue
-                cur_f_pct = float(xray["factor_exposure_pct"].get(factor, 0.0))
+                cur_f_pct = float(factor_exposure.get(factor, 0.0))
                 add_f_pct = (order_val_cad * ratio / total_equity_cad) * 100.0
                 if (cur_f_pct + add_f_pct) > desk.firm_max_factor_pct and total_equity_cad > order_val_cad * 1.5:
                     verdict = DeskVerdict.VETO if role.veto_power else DeskVerdict.WARN
@@ -1653,6 +1720,12 @@ class FundManagerEngine:
                         f"[리스크 X-Ray {'거부(VETO)' if verdict == DeskVerdict.VETO else '경고'}] "
                         f"숨겨진 '{factor}' 팩터 합산 비중({cur_f_pct + add_f_pct:.1f}%)이 상한({desk.firm_max_factor_pct:.1f}%)을 초과합니다.",
                     )
+
+            if post_pct >= desk.firm_max_single_symbol_pct * 0.8:
+                return (
+                    DeskVerdict.WARN,
+                    f"[리스크 주의] 팀 합산 {symbol} 비중이 {post_pct:.1f}%로 상한({desk.firm_max_single_symbol_pct:.1f}%)에 근접했습니다.",
+                )
 
         prompt = (
             f"너는 CIO로부터 독립된 리스크 매니저다. {agent.name}의 {symbol} {side.value} 주문 승인 여부에 대해 "
@@ -1823,18 +1896,28 @@ class FundManagerEngine:
                 else desk
             )
 
-            proposal = self.decide_for_agent(agent, overview, recs, usd_cad)
+            all_live_agents = self.repo.list_agents()
+            scope_agents = (
+                [a for a in all_live_agents if a.team_id == agent.team_id]
+                if agent.team_id
+                else all_live_agents
+            )
+            firm_metrics = self.compute_firm_metrics(usd_cad, agents=scope_agents)
+            proposal = self.decide_for_agent(
+                agent, overview, recs, usd_cad, firm_metrics=firm_metrics, desk_override=eff_desk
+            )
             if proposal is None:
                 continue
 
             rec: Recommendation | None = proposal.get("rec")
-            firm_metrics = self.compute_firm_metrics(usd_cad)
 
             # 1. Research Analyst Pitch & Bull/Bear Debate
             analyst_pitch = self.research_analyst_pitch(eff_desk, proposal, overview, rec)
             bull_case, bear_case = self.bull_bear_debate(eff_desk, proposal, overview, rec)
             # 2 & 3. PM requests Chief CIO approval
-            decision, opinion = self.chief_consult(agent, eff_chief, proposal, overview)
+            decision, opinion = self.chief_consult(
+                agent, eff_chief, proposal, overview, desk_override=eff_desk
+            )
             # 4 & 5. Independent Risk Manager & Compliance Officer reviews
             risk_verdict, risk_opinion = self.risk_manager_review(
                 eff_desk, agent, proposal, firm_metrics, usd_cad, rec, overview

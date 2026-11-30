@@ -438,8 +438,14 @@ class PaperTradingLab:
         return self._resolve_team_for_paper(initial_capital_cad)[0]
 
     def _compute_paper_firm_metrics(self, agents: list[FundManagerAgent], usd_cad_rate: float) -> dict[str, Any]:
-        total_alloc = sum(ag.allocated_budget for ag in agents)
-        total_eq = sum(ag.total_value for ag in agents)
+        total_alloc = sum(
+            self.fm_engine._quote_price_in_currency(ag.allocated_budget, ag.budget_currency, Currency.CAD, usd_cad_rate)
+            for ag in agents
+        )
+        total_eq = sum(
+            self.fm_engine._quote_price_in_currency(ag.total_value, ag.budget_currency, Currency.CAD, usd_cad_rate)
+            for ag in agents
+        )
         trades_today = sum(ag.trades_today for ag in agents)
         symbol_val_cad: dict[str, float] = {}
         for ag in agents:
@@ -454,6 +460,7 @@ class PaperTradingLab:
             else {}
         )
         top_symbol = max(exposure_pct, key=lambda k: exposure_pct[k]) if exposure_pct else ""
+        xray = self.fm_engine.compute_overlap_xray(usd_cad_rate, agents=agents)
         return {
             "total_allocated_cad": round(total_alloc, 2),
             "total_equity_cad": round(total_eq, 2),
@@ -462,6 +469,7 @@ class PaperTradingLab:
             "firm_trades_30d": trades_today,
             "symbol_exposure_pct": exposure_pct,
             "symbol_values_cad": {k: round(v, 2) for k, v in symbol_val_cad.items()},
+            "factor_exposure_pct": xray["factor_exposure_pct"],
             "top_symbol": top_symbol,
             "top_symbol_pct": exposure_pct.get(top_symbol, 0.0),
         }
@@ -736,7 +744,10 @@ class PaperTradingLab:
         for ag in session.paper_agents:
             if ag.status != AgentStatus.ACTIVE:
                 continue
-            proposal = self.fm_engine.decide_for_agent(ag, overview, recs, usd_cad)
+            firm_metrics = self._compute_paper_firm_metrics(session.paper_agents, usd_cad)
+            proposal = self.fm_engine.decide_for_agent(
+                ag, overview, recs, usd_cad, firm_metrics=firm_metrics, desk_override=desk
+            )
             if proposal is None:
                 continue
 
@@ -751,9 +762,10 @@ class PaperTradingLab:
                 if opp:
                     continue
 
-            firm_metrics = self._compute_paper_firm_metrics(session.paper_agents, usd_cad)
             rec = proposal.get("rec")
-            decision, _ = self.fm_engine.chief_consult(ag, chief, proposal, overview)
+            decision, _ = self.fm_engine.chief_consult(
+                ag, chief, proposal, overview, desk_override=desk
+            )
             risk_v, _ = self.fm_engine.risk_manager_review(
                 desk, ag, proposal, firm_metrics, usd_cad, rec, overview
             )
