@@ -2449,13 +2449,14 @@ class FundManagerEngine:
         self.supervise_all_agents()
         usd_cad = self.orchestrator.market_provider.get_usd_cad_rate()
         return {
+            "usd_cad_rate": usd_cad,
             "chief": self.repo.get_chief_config().model_dump(mode="json"),
             "desk": self.repo.get_desk_config().model_dump(mode="json"),
             "firm_metrics": self.compute_firm_metrics(usd_cad),
             "overlap_xray": self.compute_overlap_xray(usd_cad),
             "active_teams": self.list_active_teams(usd_cad),
             "agents": [a.model_dump(mode="json") for a in self.repo.list_agents()],
-            "consultations": [c.model_dump(mode="json") for c in self.repo.list_consultations(25)],
+            "consultations": [c.model_dump(mode="json") for c in self.repo.list_consultations(100)],
             "supervision_events": [
                 e.model_dump(mode="json") for e in self.repo.list_supervision_events(20)
             ],

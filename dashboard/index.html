@@ -156,6 +156,19 @@
       background: var(--panel); border: 1px solid var(--accent); border-radius: 14px;
       padding: 24px; max-width: 380px; width: 100%; display: grid; gap: 12px;
     }
+    .detail-modal-card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 16px;
+      padding: 20px 22px; max-width: 1080px; width: 100%; max-height: 90vh; overflow-y: auto;
+      display: grid; gap: 16px; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+    }
+    .detail-kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 10px; }
+    .detail-alloc-bar {
+      height: 8px; background: #0d1422; border-radius: 999px; overflow: hidden;
+      display: flex; border: 1px solid var(--border); margin-top: 6px;
+    }
+    .detail-table-wrap { overflow-x: auto; max-height: 320px; overflow-y: auto; border: 1px solid var(--border); border-radius: 10px; }
+    .detail-table-wrap table { margin: 0; font-size: 12px; }
+    .detail-table-wrap thead th { position: sticky; top: 0; background: #101829; z-index: 1; }
   </style>
 </head>
 <body>
@@ -705,6 +718,12 @@
       <p style="margin:0;font-size:13px;color:var(--muted);">설정한 PIN 번호를 입력하세요.</p>
       <input id="unlockPinInput" type="password" placeholder="PIN 입력" />
       <button class="primary" onclick="unlockPin()">잠금 해제</button>
+    </div>
+  </div>
+
+  <div id="teamDetailModal" class="modal-backdrop" onclick="if (event.target === this) closeTeamDetailModal()">
+    <div class="detail-modal-card">
+      <div id="teamDetailContent"></div>
     </div>
   </div>
 
@@ -1276,6 +1295,8 @@
         `;
       }).join('');
 
+      const usdCadLive = Number(state.usd_cad_rate || 1.38);
+      const allLiveAgents = state.agents || [];
       const activeTeams = state.active_teams || [];
       document.getElementById('activeTeamsCountBadge').textContent = `${activeTeams.length}개 팀`;
       document.getElementById('activeTeamsGrid').innerHTML = activeTeams.length
@@ -1283,14 +1304,20 @@
             const rs = riskStyleMap[tm.risk_profile] || { badge: 'blue', label: tm.risk_profile };
             const stCls = tm.status === 'ACTIVE' ? 'green' : 'amber';
             const retVal = Number(tm.return_pct || 0);
+            const tmAgents = allLiveAgents.filter(a => a.team_id === tm.team_instance_id);
+            const tmEq = Number(tm.live_equity_cad || tm.allocated_budget_cad || 0);
+            const tmHoldings = buildTeamHoldings(tmAgents, usdCadLive, tmEq);
+            const holdingPreview = tmHoldings.length
+              ? tmHoldings.slice(0, 3).map(h => `${h.symbol} ${Number(h.quantity.toFixed(2))}주`).join(', ') + (tmHoldings.length > 3 ? ` 외 ${tmHoldings.length - 3}` : '')
+              : '현금 100% (보유 종목 없음)';
             return `
               <div class="stat-card" style="display:flex;flex-direction:column;justify-content:space-between;gap:8px;${tm.status === 'ACTIVE' ? 'border-color:var(--blue);' : 'opacity:0.85;'}">
                 <div>
                   <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;flex-wrap:wrap;">
-                    <strong style="font-size:13.5px;">${tm.name}</strong>
+                    <strong style="font-size:13.5px;cursor:pointer;text-decoration:underline;text-decoration-color:rgba(125,211,252,0.45);text-underline-offset:3px;" onclick="openTeamDetail('live', '${tm.team_instance_id}')">${escapeHtml(tm.name)}</strong>
                     <div style="display:flex;gap:4px;flex-wrap:wrap;">
-                      <span class="badge ${rs.badge}">${rs.label}</span>
-                      <span class="badge ${stCls}">${tm.status === 'ACTIVE' ? '운용 중' : tm.status}</span>
+                      <span class="badge ${rs.badge}">${escapeHtml(rs.label)}</span>
+                      <span class="badge ${stCls}">${tm.status === 'ACTIVE' ? '운용 중' : escapeHtml(tm.status)}</span>
                     </div>
                   </div>
                   <div style="display:flex;gap:6px;flex-wrap:wrap;font-size:11.5px;margin-top:6px;">
@@ -1301,8 +1328,10 @@
                   <div style="font-size:11px;color:#cbd5e1;margin-top:5px;">
                     소속 ${tm.active_agent_count}/${tm.agent_count}명 · ${tm.strictness} · 트레일링 ${tm.trailing_stop_pct}% · 금일 ${tm.trades_today || 0}/${tm.max_trades_per_day}건
                   </div>
+                  <div style="font-size:11px;color:var(--muted);margin-top:3px;">보유: ${escapeHtml(holdingPreview)}</div>
                 </div>
                 <div style="display:flex;gap:5px;flex-wrap:wrap;padding-top:6px;border-top:1px solid var(--border);">
+                  <button onclick="openTeamDetail('live', '${tm.team_instance_id}')">상세 보기</button>
                   <button class="primary" ${tm.status !== 'ACTIVE' ? 'disabled' : ''} onclick="runTeamCycle('${tm.team_instance_id}')">이 팀 실행</button>
                   ${tm.status === 'ACTIVE'
                     ? `<button class="danger" onclick="setTeamStatus('${tm.team_instance_id}', 'PAUSED')">일시정지</button>`
@@ -1497,6 +1526,10 @@
       document.getElementById('supervisionList').innerHTML = (state.supervision_events || []).length
         ? state.supervision_events.slice(0, 6).map(e => `<div class="card" style="padding:8px 10px;font-size:12px;"><span class="badge ${e.event_type.includes('SUSPENDED') ? 'red' : 'blue'}">${e.event_type}</span> <strong>${e.agent_name}</strong>: ${e.reason}</div>`).join('')
         : '<div class="card" style="color:var(--muted);">특이사항 없음</div>';
+
+      if (OPEN_TEAM_DETAIL && OPEN_TEAM_DETAIL.kind === 'live') {
+        renderOpenTeamDetail();
+      }
     }
 
     async function saveChiefConfig() {
@@ -1668,6 +1701,7 @@
       const finishBtn = document.getElementById('paperFinishBtn');
 
       startBtn.style.display = 'inline-block';
+      const usdCadPaper = Number(data.usd_cad_rate || 1.38);
       if (activeSessions.length) {
         badge.textContent = `실시간 진행 중 (${activeSessions.length}개 팀 동시 실행)`;
         badge.className = 'badge green';
@@ -1677,10 +1711,14 @@
           <div style="width:100%;display:grid;grid-template-columns:repeat(auto-fit,minmax(275px,1fr));gap:8px;">
             ${activeSessions.map(s => {
               const ret = ((s.current_equity_cad - s.initial_capital_cad) / Math.max(s.initial_capital_cad, 1) * 100).toFixed(2);
+              const holdings = buildTeamHoldings(s.paper_agents || [], usdCadPaper, Number(s.current_equity_cad || 0));
+              const holdingPreview = holdings.length
+                ? holdings.slice(0, 3).map(h => `${h.symbol} ${Number(h.quantity.toFixed(2))}주`).join(', ') + (holdings.length > 3 ? ` 외 ${holdings.length - 3}` : '')
+                : '현금 100% (보유 종목 없음)';
               return `
                 <div class="stat-card" style="display:flex;flex-direction:column;gap:6px;border-color:var(--green);">
                   <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-                    <strong style="font-size:12.5px;">${s.name}</strong>
+                    <strong style="font-size:12.5px;cursor:pointer;text-decoration:underline;text-decoration-color:rgba(74,222,128,0.45);text-underline-offset:3px;" onclick="openTeamDetail('paper', '${s.session_id}')">${escapeHtml(s.name)}</strong>
                     <span class="badge green">Cycle #${s.cycles_run}</span>
                   </div>
                   <div style="display:flex;gap:5px;flex-wrap:wrap;font-size:11.5px;">
@@ -1689,7 +1727,9 @@
                     <span class="badge amber">MDD -${s.max_drawdown_pct}%</span>
                     <span class="badge">체결 ${(s.trades || []).length}건</span>
                   </div>
-                  <div style="display:flex;gap:6px;padding-top:4px;border-top:1px solid var(--border);">
+                  <div style="font-size:11px;color:var(--muted);">보유: ${escapeHtml(holdingPreview)}</div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;padding-top:4px;border-top:1px solid var(--border);">
+                    <button onclick="openTeamDetail('paper', '${s.session_id}')">상세 보기</button>
                     <button class="primary" style="flex:1;" onclick="stepPaperTest('${s.session_id}')">1사이클 진행</button>
                     <button class="danger" onclick="finishPaperTest('${s.session_id}')">종료 &amp; 리포트</button>
                   </div>
@@ -1876,6 +1916,466 @@
         document.getElementById('paperDownloadMdBtn').style.display = 'none';
         document.getElementById('paperChartBox').innerHTML = '';
       }
+
+      if (OPEN_TEAM_DETAIL && OPEN_TEAM_DETAIL.kind === 'paper') {
+        renderOpenTeamDetail();
+      }
+    }
+
+    let OPEN_TEAM_DETAIL = null;
+
+    function escapeHtml(value) {
+      return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function fmtCad(value, signed = false) {
+      const n = Number(value || 0);
+      const absStr = Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      if (signed) return `${n >= 0 ? '+' : '-'}$${absStr}`;
+      return `${n < 0 ? '-' : ''}$${absStr}`;
+    }
+
+    function buildTeamHoldings(agents, usdCad, totalEquityCad) {
+      const map = {};
+      (agents || []).forEach(ag => {
+        (ag.positions || []).forEach(pos => {
+          const qty = Number(pos.quantity || 0);
+          if (qty <= 0) return;
+          const mult = pos.currency === 'USD' ? usdCad : 1.0;
+          const mvCad = Number(pos.market_value || 0) * mult;
+          const pnlCad = Number(pos.unrealized_pnl || 0) * mult;
+          const costNative = qty * Number(pos.avg_cost || 0);
+          const cur = (map[pos.symbol] ||= {
+            symbol: pos.symbol,
+            name: pos.name || pos.symbol,
+            asset_type: pos.asset_type || 'ETF',
+            currency: pos.currency || 'CAD',
+            quantity: 0,
+            cost_native: 0,
+            market_price: Number(pos.market_price || 0),
+            market_value_cad: 0,
+            unrealized_pnl_cad: 0,
+            holders: [],
+          });
+          cur.quantity += qty;
+          cur.cost_native += costNative;
+          cur.market_price = Number(pos.market_price || cur.market_price || 0);
+          cur.market_value_cad += mvCad;
+          cur.unrealized_pnl_cad += pnlCad;
+          cur.holders.push({ agent_name: ag.name, quantity: qty });
+        });
+      });
+      return Object.values(map).map(h => {
+        const avgCost = h.quantity > 0 ? h.cost_native / h.quantity : 0;
+        const mult = h.currency === 'USD' ? usdCad : 1.0;
+        const costCad = h.cost_native * mult;
+        const returnPct = costCad > 0 ? (h.unrealized_pnl_cad / costCad) * 100.0 : 0.0;
+        const weightPct = totalEquityCad > 0 ? (h.market_value_cad / totalEquityCad) * 100.0 : 0.0;
+        return { ...h, avg_cost: avgCost, cost_cad: costCad, return_pct: returnPct, weight_pct: weightPct };
+      }).sort((a, b) => b.market_value_cad - a.market_value_cad);
+    }
+
+    function buildEquityCurveSvg(points, benchmarkSymbol) {
+      if (!Array.isArray(points) || points.length < 2) {
+        return `<div style="color:var(--muted);font-size:12px;padding:10px;border:1px dashed var(--border);border-radius:8px;">수익률 차트는 2개 사이클 이상 진행되면 자동으로 표시됩니다. (현재 ${Array.isArray(points) ? points.length : 1}개 스냅샷)</div>`;
+      }
+      const vals = points.flatMap(p => [Number(p.equity_cad || 0), Number(p.benchmark_cad || 0)]);
+      const minV = Math.min(...vals) * 0.998;
+      const maxV = Math.max(...vals) * 1.002;
+      const span = Math.max(maxV - minV, 1);
+      const W = 720, H = 150, PL = 12, PR = 12, PT = 14, PB = 22;
+      const xOf = idx => PL + (idx / (points.length - 1)) * (W - PL - PR);
+      const yOf = val => PT + (1 - (val - minV) / span) * (H - PT - PB);
+      const eqPath = points.map((p, i) => `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)},${yOf(Number(p.equity_cad)).toFixed(1)}`).join(' ');
+      const bmPath = points.map((p, i) => `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)},${yOf(Number(p.benchmark_cad)).toFixed(1)}`).join(' ');
+      const last = points[points.length - 1];
+      return `
+        <div style="background:#0d1422;border:1px solid var(--border);border-radius:10px;padding:10px 12px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;margin-bottom:6px;flex-wrap:wrap;gap:6px;">
+            <div style="display:flex;gap:12px;">
+              <span style="color:#4ade80;">● 팀 평가액 (${fmtCad(last.equity_cad)} CAD)</span>
+              <span style="color:#94a3b8;">-- 비교 벤치마크 ${escapeHtml(benchmarkSymbol || 'XEQT.TO')} (${fmtCad(last.benchmark_cad)} CAD)</span>
+            </div>
+            <span class="badge blue">최근 국면: ${escapeHtml(last.phase || 'NEUTRAL')}</span>
+          </div>
+          <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:150px;display:block;">
+            <path d="${bmPath}" fill="none" stroke="#64748b" stroke-width="1.8" stroke-dasharray="4 4" />
+            <path d="${eqPath}" fill="none" stroke="#4ade80" stroke-width="2.4" />
+            <circle cx="${xOf(points.length - 1).toFixed(1)}" cy="${yOf(Number(last.equity_cad)).toFixed(1)}" r="3.5" fill="#4ade80" />
+            <text x="${PL}" y="${H - 5}" fill="#94a3b8" font-size="10">${escapeHtml(points[0].label || '시작')}</text>
+            <text x="${W - PR}" y="${H - 5}" text-anchor="end" fill="#94a3b8" font-size="10">${escapeHtml(last.label || '최근')}</text>
+          </svg>
+        </div>`;
+    }
+
+    function openTeamDetail(kind, id) {
+      OPEN_TEAM_DETAIL = { kind, id };
+      renderOpenTeamDetail();
+      document.getElementById('teamDetailModal').style.display = 'grid';
+    }
+
+    function closeTeamDetailModal() {
+      OPEN_TEAM_DETAIL = null;
+      document.getElementById('teamDetailModal').style.display = 'none';
+    }
+
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && OPEN_TEAM_DETAIL) closeTeamDetailModal();
+    });
+
+    function renderOpenTeamDetail() {
+      if (!OPEN_TEAM_DETAIL) return;
+      const box = document.getElementById('teamDetailContent');
+      if (!box) return;
+
+      const isPaper = OPEN_TEAM_DETAIL.kind === 'paper';
+      let title = '';
+      let modeBadge = '';
+      let statusBadge = '';
+      let subMeta = '';
+      let actionHtml = '';
+      let initialCad = 0;
+      let totalEquityCad = 0;
+      let cashCad = 0;
+      let investedCad = 0;
+      let mddPct = 0;
+      let mddLimitText = '-';
+      let realizedPnlCad = 0;
+      let tradesTodayText = '';
+      let benchmarkText = '';
+      let agents = [];
+      let usdCad = 1.38;
+      let equityCurveHtml = '';
+      let trades = [];
+      let consultations = [];
+      let extraHoldInfo = '';
+
+      if (isPaper) {
+        const sess = (PAPER_STATE?.active_sessions || []).find(s => s.session_id === OPEN_TEAM_DETAIL.id)
+          || (PAPER_STATE?.history || []).find(h => h.session_id === OPEN_TEAM_DETAIL.id);
+        if (!sess) {
+          closeTeamDetailModal();
+          return;
+        }
+        usdCad = Number(PAPER_STATE?.usd_cad_rate || 1.38);
+        agents = sess.paper_agents || [];
+        initialCad = Number(sess.initial_capital_cad || 0);
+        totalEquityCad = Number(sess.current_equity_cad || 0);
+        agents.forEach(ag => {
+          const mult = ag.budget_currency === 'USD' ? usdCad : 1.0;
+          cashCad += Number(ag.cash_balance || 0) * mult;
+          (ag.positions || []).forEach(p => {
+            const pMult = p.currency === 'USD' ? usdCad : 1.0;
+            investedCad += Number(p.market_value || 0) * pMult;
+          });
+        });
+        mddPct = Number(sess.max_drawdown_pct || 0);
+        trades = (sess.trades || []).slice().reverse();
+        realizedPnlCad = trades.reduce((acc, t) => acc + Number(t.realized_pnl_cad || 0), 0);
+
+        const curve = sess.equity_curve || [];
+        const latestPt = curve[curve.length - 1] || {};
+        const benchEq = Number(latestPt.benchmark_cad || initialCad);
+        const benchRet = initialCad > 0 ? ((benchEq - initialCad) / initialCad) * 100.0 : 0.0;
+        const teamRet = initialCad > 0 ? ((totalEquityCad - initialCad) / initialCad) * 100.0 : 0.0;
+        const alphaPct = teamRet - benchRet;
+
+        title = sess.name;
+        modeBadge = `<span class="badge green">실시간 모의투자</span>`;
+        statusBadge = `<span class="badge ${sess.status === 'RUNNING' ? 'green' : 'blue'}">${escapeHtml(sess.status)} · Cycle #${sess.cycles_run}</span>`;
+        subMeta = `세션 ID: ${escapeHtml(sess.session_id)} · 벤치마크: ${escapeHtml(sess.benchmark_symbol || 'XEQT.TO')} · 시작: ${new Date(sess.started_at).toLocaleString('ko-KR')}`;
+        benchmarkText = `<div class="val ${alphaPct >= 0 ? 'up' : 'down'}">${alphaPct >= 0 ? '+' : ''}${alphaPct.toFixed(2)}%</div><div class="label" style="margin-top:2px;">벤치마크 ${escapeHtml(sess.benchmark_symbol || 'XEQT.TO')} (${benchRet >= 0 ? '+' : ''}${benchRet.toFixed(2)}%) 대비</div>`;
+        mddLimitText = `실시간 최고점 대비 누적 낙폭`;
+        equityCurveHtml = `
+          <div>
+            <h4 style="margin:0 0 8px;font-size:13.5px;">실시간 수익률 추이 (${escapeHtml(sess.benchmark_symbol || 'XEQT.TO')} 대비)</h4>
+            ${buildEquityCurveSvg(curve, sess.benchmark_symbol)}
+          </div>`;
+        if (sess.status === 'RUNNING') {
+          actionHtml = `
+            <button class="primary" onclick="stepPaperTest('${sess.session_id}')">1사이클 진행</button>
+            <button class="danger" onclick="finishPaperTest('${sess.session_id}')">종료 &amp; 리포트</button>`;
+        }
+      } else {
+        const tm = (FM_STATE?.active_teams || []).find(t => t.team_instance_id === OPEN_TEAM_DETAIL.id);
+        if (!tm) {
+          closeTeamDetailModal();
+          return;
+        }
+        usdCad = Number(FM_STATE?.usd_cad_rate || 1.38);
+        agents = (FM_STATE?.agents || []).filter(a => a.team_id === tm.team_instance_id);
+        const agentIdSet = new Set(agents.map(a => a.agent_id));
+        consultations = (FM_STATE?.consultations || []).filter(c => c.team_id === tm.team_instance_id || agentIdSet.has(c.agent_id));
+        initialCad = Number(tm.live_allocated_cad || tm.allocated_budget_cad || 0);
+        totalEquityCad = Number(tm.live_equity_cad || initialCad);
+        agents.forEach(ag => {
+          const mult = ag.budget_currency === 'USD' ? usdCad : 1.0;
+          cashCad += Number(ag.cash_balance || 0) * mult;
+          (ag.positions || []).forEach(p => {
+            const pMult = p.currency === 'USD' ? usdCad : 1.0;
+            investedCad += Number(p.market_value || 0) * pMult;
+          });
+        });
+        mddPct = Number(tm.current_max_drawdown_pct || 0);
+        mddLimitText = `허용 한도 ${tm.max_drawdown_pct}% · 트레일링 ${tm.trailing_stop_pct}%`;
+        title = tm.name;
+        modeBadge = `<span class="badge blue">실투자 운용 팀</span>`;
+        statusBadge = `<span class="badge ${tm.status === 'ACTIVE' ? 'green' : 'amber'}">${tm.status === 'ACTIVE' ? '운용 중' : escapeHtml(tm.status)} · ${escapeHtml(tm.risk_profile)}</span>`;
+        subMeta = `팀 ID: ${escapeHtml(tm.team_instance_id)} · 대장 성향: ${escapeHtml(tm.strictness)} · 최소 확신도: ${tm.ai_min_conviction}점`;
+        tradesTodayText = `금일 거래 ${tm.trades_today || 0}/${tm.max_trades_per_day}회`;
+        const activePmCnt = agents.filter(a => a.status === 'ACTIVE').length;
+        benchmarkText = `<div class="val">${activePmCnt} / ${agents.length}명</div><div class="label" style="margin-top:2px;">활성 PM · ${escapeHtml(tradesTodayText)}</div>`;
+        actionHtml = `
+          <button class="primary" ${tm.status !== 'ACTIVE' ? 'disabled' : ''} onclick="runTeamCycle('${tm.team_instance_id}')">이 팀 실행</button>
+          ${tm.status === 'ACTIVE'
+            ? `<button class="danger" onclick="setTeamStatus('${tm.team_instance_id}', 'PAUSED')">일시정지</button>`
+            : `<button class="approve" onclick="setTeamStatus('${tm.team_instance_id}', 'ACTIVE')">재개</button>`}`;
+      }
+
+      const holdings = buildTeamHoldings(agents, usdCad, totalEquityCad);
+      const totalPnlCad = totalEquityCad - initialCad;
+      const totalRetPct = initialCad > 0 ? (totalPnlCad / initialCad) * 100.0 : 0.0;
+      const unrealPnlCad = holdings.reduce((acc, h) => acc + h.unrealized_pnl_cad, 0);
+      const invRatioPct = totalEquityCad > 0 ? Math.min(100, Math.max(0, (investedCad / totalEquityCad) * 100)) : 0;
+      const cashRatioPct = Math.max(0, 100 - invRatioPct);
+      const suspendedCount = agents.filter(a => a.status === 'SUSPENDED_BY_CHIEF').length;
+
+      const fifthCardHtml = isPaper
+        ? `<div class="stat-card">
+             <div class="label">미실현 / 실현 손익 (CAD)</div>
+             <div class="val ${unrealPnlCad >= 0 ? 'up' : 'down'}" style="font-size:15px;">미실현 ${fmtCad(unrealPnlCad, true)}</div>
+             <div class="label" style="margin-top:2px;">확정 실현손익: ${fmtCad(realizedPnlCad, true)}</div>
+           </div>`
+        : `<div class="stat-card">
+             <div class="label">미실현 평가손익 (CAD)</div>
+             <div class="val ${unrealPnlCad >= 0 ? 'up' : 'down'}">${fmtCad(unrealPnlCad, true)}</div>
+             <div class="label" style="margin-top:2px;">보유 ${holdings.length}개 종목 평가손익 합계</div>
+           </div>`;
+
+      const holdingsHtml = holdings.length
+        ? `<div class="detail-table-wrap">
+             <table>
+               <thead>
+                 <tr>
+                   <th>종목</th>
+                   <th>보유 수량 (Shares)</th>
+                   <th>평균 매입가</th>
+                   <th>현재가</th>
+                   <th>평가액 (CAD)</th>
+                   <th>비중</th>
+                   <th>평가손익 (수익률)</th>
+                   <th>담당 PM</th>
+                 </tr>
+               </thead>
+               <tbody>
+                 ${holdings.map(h => {
+                   const holderStr = h.holders.map(x => `${escapeHtml(x.agent_name)}(${Number(x.quantity.toFixed(2))}주)`).join(', ');
+                   return `
+                     <tr>
+                       <td><strong>${escapeHtml(h.symbol)}</strong> <span class="badge">${escapeHtml(h.currency)}</span><div style="font-size:11px;color:var(--muted);">${escapeHtml(h.name)}</div></td>
+                       <td><strong>${Number(h.quantity.toFixed(4)).toLocaleString()}주</strong></td>
+                       <td>$${Number(h.avg_cost).toFixed(2)} ${escapeHtml(h.currency)}</td>
+                       <td>$${Number(h.market_price).toFixed(2)} ${escapeHtml(h.currency)}</td>
+                       <td><strong>${fmtCad(h.market_value_cad)}</strong></td>
+                       <td><span class="badge blue">${h.weight_pct.toFixed(1)}%</span></td>
+                       <td class="${h.unrealized_pnl_cad >= 0 ? 'up' : 'down'}"><strong>${fmtCad(h.unrealized_pnl_cad, true)}</strong> (${h.return_pct >= 0 ? '+' : ''}${h.return_pct.toFixed(2)}%)</td>
+                       <td style="font-size:11px;color:#cbd5e1;">${holderStr}</td>
+                     </tr>`;
+                 }).join('')}
+               </tbody>
+             </table>
+           </div>`
+        : `<div class="card" style="color:var(--muted);font-size:12.5px;">현재 보유 중인 주식/ETF 포지션이 없습니다 (100% 현금 대기 상태).</div>`;
+
+      const pmTableHtml = agents.length
+        ? `<div class="detail-table-wrap">
+             <table>
+               <thead>
+                 <tr>
+                   <th>매니저 (성향)</th>
+                   <th>상태</th>
+                   <th>할당 예산</th>
+                   <th>현금 / 투자금</th>
+                   <th>평가총액</th>
+                   <th>수익률</th>
+                   <th>낙폭 (한도)</th>
+                   <th>보유 종목</th>
+                 </tr>
+               </thead>
+               <tbody>
+                 ${agents.map(ag => {
+                   const stCls = ag.status === 'ACTIVE' ? 'green' : ag.status === 'SUSPENDED_BY_CHIEF' ? 'red' : 'amber';
+                   const stLbl = ag.status === 'SUSPENDED_BY_CHIEF' ? '대장 중지' : ag.status;
+                   const posVal = (ag.positions || []).reduce((acc, p) => acc + Number(p.market_value || 0), 0);
+                   const posStr = (ag.positions || []).filter(p => Number(p.quantity || 0) > 0)
+                     .map(p => `${escapeHtml(p.symbol)} ${Number(Number(p.quantity).toFixed(2))}주`).join(', ') || '현금 100%';
+                   return `
+                     <tr>
+                       <td><strong>${escapeHtml(ag.name)}</strong><div style="font-size:11px;color:var(--muted);">${escapeHtml(ag.personality)} · ${escapeHtml(ag.ai_model || ag.ai_provider)}</div></td>
+                       <td><span class="badge ${stCls}">${escapeHtml(stLbl)}</span>${ag.suspended_reason ? `<div style="font-size:10.5px;color:#fca5a5;max-width:170px;">${escapeHtml(ag.suspended_reason)}</div>` : ''}</td>
+                       <td>$${Number(ag.allocated_budget || 0).toLocaleString()} ${escapeHtml(ag.budget_currency)}</td>
+                       <td>$${Number(ag.cash_balance || 0).toFixed(2)} / $${posVal.toFixed(2)}</td>
+                       <td><strong>$${Number(ag.total_value || 0).toFixed(2)}</strong></td>
+                       <td class="${Number(ag.return_pct || 0) >= 0 ? 'up' : 'down'}">${Number(ag.return_pct || 0) >= 0 ? '+' : ''}${Number(ag.return_pct || 0).toFixed(2)}%</td>
+                       <td>${Number(ag.drawdown_pct || 0).toFixed(2)}% / ${ag.max_drawdown_pct}%</td>
+                       <td style="font-size:11px;color:#cbd5e1;">${posStr}</td>
+                     </tr>`;
+                 }).join('')}
+               </tbody>
+             </table>
+           </div>`
+        : `<div class="card" style="color:var(--muted);font-size:12.5px;">소속된 펀드매니저가 없습니다.</div>`;
+
+      let historySectionHtml = '';
+      if (isPaper) {
+        historySectionHtml = `
+          <div>
+            <h4 style="margin:0 0 8px;font-size:13.5px;">매수 / 매도 체결 히스토리 (총 ${trades.length}건 · 최신순)</h4>
+            ${trades.length ? `
+              <div class="detail-table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>일시 / 사이클</th>
+                      <th>구분</th>
+                      <th>종목</th>
+                      <th>수량 (Shares)</th>
+                      <th>체결 단가</th>
+                      <th>거래 금액 (CAD)</th>
+                      <th>실현손익</th>
+                      <th>국면</th>
+                      <th>담당 PM · 판단 사유</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${trades.map(t => {
+                      const sideCls = t.side === 'BUY' ? 'green' : 'amber';
+                      const rp = Number(t.realized_pnl_cad || 0);
+                      return `
+                        <tr>
+                          <td style="white-space:nowrap;">${new Date(t.timestamp).toLocaleString('ko-KR')}<div style="font-size:10.5px;color:var(--muted);">${escapeHtml(t.sim_label || '-')}</div></td>
+                          <td><span class="badge ${sideCls}">${t.side === 'BUY' ? '매수 BUY' : '매도 SELL'}</span></td>
+                          <td><strong>${escapeHtml(t.symbol)}</strong></td>
+                          <td>${Number(Number(t.quantity || 0).toFixed(4)).toLocaleString()}주</td>
+                          <td>$${Number(t.price || 0).toFixed(2)} ${escapeHtml(t.currency || 'CAD')}</td>
+                          <td><strong>${fmtCad(t.value_cad)}</strong></td>
+                          <td class="${t.side === 'SELL' ? (rp >= 0 ? 'up' : 'down') : ''}">${t.side === 'SELL' ? `${fmtCad(rp, true)} (${t.holding_days || 0}일)` : '-'}</td>
+                          <td><span class="badge blue">${escapeHtml(t.market_phase || 'NEUTRAL')}</span></td>
+                          <td style="max-width:300px;font-size:11.5px;"><strong>${escapeHtml(t.agent_name)}</strong><div style="color:#cbd5e1;margin-top:2px;">${escapeHtml(t.rationale || '')}</div></td>
+                        </tr>`;
+                    }).join('')}
+                  </tbody>
+                </table>
+              </div>` : `<div class="card" style="color:var(--muted);font-size:12.5px;">아직 체결된 매수/매도 내역이 없습니다.</div>`}
+          </div>`;
+      } else {
+        historySectionHtml = `
+          <div>
+            <h4 style="margin:0 0 8px;font-size:13.5px;">실투자 매수 / 매도 및 6단계 심사 히스토리 (최근 ${consultations.length}건)</h4>
+            ${consultations.length ? `
+              <div class="detail-table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>일시</th>
+                      <th>구분</th>
+                      <th>종목</th>
+                      <th>수량 (Shares)</th>
+                      <th>단가 / 예상액</th>
+                      <th>최종 집행 상태</th>
+                      <th>담당 PM · AI 심사/판단 사유</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${consultations.map(c => {
+                      const sideCls = c.side === 'BUY' ? 'green' : 'amber';
+                      const execCls = c.executed ? 'green' : 'red';
+                      const execTxt = c.executed ? '집행됨' : (c.execution_note || '차단됨');
+                      return `
+                        <tr>
+                          <td style="white-space:nowrap;">${new Date(c.timestamp).toLocaleString('ko-KR')}</td>
+                          <td><span class="badge ${sideCls}">${c.side === 'BUY' ? '매수 BUY' : '매도 SELL'}</span></td>
+                          <td><strong>${escapeHtml(c.symbol)}</strong></td>
+                          <td>${Number(Number(c.quantity || 0).toFixed(4)).toLocaleString()}주</td>
+                          <td>$${Number(c.estimated_price || 0).toFixed(2)} ${escapeHtml(c.currency || 'CAD')}<div style="font-size:10.5px;color:var(--muted);">총 $${Number(c.estimated_cost || 0).toFixed(2)}</div></td>
+                          <td><span class="badge ${execCls}">${escapeHtml(execTxt)}</span><div style="font-size:10.5px;color:var(--muted);margin-top:2px;">CIO:${escapeHtml(c.chief_decision)} · Risk:${escapeHtml(c.risk_verdict)} · Comp:${escapeHtml(c.compliance_verdict)}</div></td>
+                          <td style="max-width:320px;font-size:11.5px;"><strong>${escapeHtml(c.agent_name)}</strong><div style="color:#cbd5e1;margin-top:2px;">${escapeHtml(c.agent_rationale || '')}</div><div style="color:var(--muted);margin-top:2px;">${escapeHtml(c.chief_opinion || '')}</div></td>
+                        </tr>`;
+                    }).join('')}
+                  </tbody>
+                </table>
+              </div>` : `<div class="card" style="color:var(--muted);font-size:12.5px;">아직 기록된 실투자 매매/심사 히스토리가 없습니다. 팀을 실행하면 내역이 표시됩니다.</div>`}
+          </div>`;
+      }
+
+      box.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;padding-bottom:12px;border-bottom:1px solid var(--border);">
+          <div>
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:4px;">
+              ${modeBadge}
+              ${statusBadge}
+              ${suspendedCount > 0 ? `<span class="badge red">대장 중지 PM ${suspendedCount}명</span>` : ''}
+            </div>
+            <h3 style="margin:0;font-size:18px;">${escapeHtml(title)}</h3>
+            <div style="font-size:12px;color:var(--muted);margin-top:3px;">${subMeta}</div>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            ${actionHtml}
+            <button onclick="closeTeamDetailModal()">✕ 닫기</button>
+          </div>
+        </div>
+
+        <div class="detail-kpi-grid">
+          <div class="stat-card">
+            <div class="label">현재 총 평가액 (CAD)</div>
+            <div class="val">${fmtCad(totalEquityCad)}</div>
+            <div class="label" style="margin-top:2px;">초기(할당) 자본 ${fmtCad(initialCad)}</div>
+          </div>
+          <div class="stat-card">
+            <div class="label">누적 총 손익 / 수익률</div>
+            <div class="val ${totalRetPct >= 0 ? 'up' : 'down'}">${totalRetPct >= 0 ? '+' : ''}${totalRetPct.toFixed(2)}%</div>
+            <div class="label" style="margin-top:2px;">${fmtCad(totalPnlCad, true)} CAD</div>
+          </div>
+          <div class="stat-card">
+            <div class="label">투자 비중 vs 현금 비중</div>
+            <div class="val" style="font-size:15px;">투자 ${invRatioPct.toFixed(1)}% · 현금 ${cashRatioPct.toFixed(1)}%</div>
+            <div class="detail-alloc-bar">
+              <div style="width:${invRatioPct.toFixed(1)}%;background:var(--accent);"></div>
+              <div style="width:${cashRatioPct.toFixed(1)}%;background:#334155;"></div>
+            </div>
+            <div class="label" style="margin-top:3px;">투자 ${fmtCad(investedCad)} / 현금 ${fmtCad(cashCad)}</div>
+          </div>
+          <div class="stat-card">
+            <div class="label">최대 낙폭 (MDD)</div>
+            <div class="val down">-${mddPct.toFixed(2)}%</div>
+            <div class="label" style="margin-top:2px;">${escapeHtml(mddLimitText)}</div>
+          </div>
+          ${fifthCardHtml}
+          <div class="stat-card">
+            <div class="label">${isPaper ? '벤치마크 대비 알파' : '운용 인원 / 금일 거래'}</div>
+            ${benchmarkText}
+          </div>
+        </div>
+
+        ${equityCurveHtml}
+
+        <div>
+          <h4 style="margin:0 0 8px;font-size:13.5px;">현재 보유 상품 &amp; 수량 (${holdings.length}개 종목 · 환율 1 USD = ${usdCad.toFixed(4)} CAD)</h4>
+          ${holdingsHtml}
+        </div>
+
+        <div>
+          <h4 style="margin:0 0 8px;font-size:13.5px;">소속 펀드매니저별 성과 (${agents.length}명)</h4>
+          ${pmTableHtml}
+        </div>
+
+        ${historySectionHtml}
+      `;
     }
 
     function selectPaperReport(sessionId) {

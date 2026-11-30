@@ -313,6 +313,7 @@ class PaperTradingLab:
         history = self.list_history()
         learning = self.get_learning_memory()
         return {
+            "usd_cad_rate": self.orchestrator.market_provider.get_usd_cad_rate(),
             "active_session": active.model_dump(mode="json") if active else None,
             "active_sessions": [s.model_dump(mode="json") for s in active_sessions],
             "history": [s.model_dump(mode="json") for s in history],
