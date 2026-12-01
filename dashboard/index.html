@@ -418,7 +418,7 @@
         <div class="card" style="margin-bottom:14px;border-left:3px solid var(--accent);">
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
             <div>
-              <strong style="font-size:14px;">큐레이션 펀드매니저 팀 프리셋 (5종 · 동시 다중 팀 운용 지원)</strong>
+              <strong style="font-size:14px;">큐레이션 &amp; CIO 발굴 팀 프리셋 (<span id="teamPresetCountLabel">전체</span> · 동시 다중 팀 운용 지원)</strong>
               <div style="font-size:11.5px;color:var(--muted);margin-top:2px;">성향별 팀을 <strong>동시 운용 팀으로 여러 개 추가</strong>하거나 단독 팀으로 전환할 수 있습니다. 각 팀은 독립적인 예산·MDD·트레일링스탑 규정을 따르며 기존 AI 모델 설정은 유지됩니다.</div>
             </div>
             <div style="display:flex;align-items:center;gap:6px;">
@@ -508,12 +508,12 @@
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
             <button id="paperStartBtn" class="approve" onclick="startPaperTest()">+ 선택 팀 실시간 모의투자 시작</button>
             <button class="approve" onclick="startAllTeamsPaperLive('auto')">+ 운용 팀 전체 실시간 동시 시작</button>
-            <button onclick="startAllTeamsPaperLive('presets')">+ 5개 프리셋 실시간 동시 시작</button>
+            <button id="paperStartAllPresetsBtn" onclick="startAllTeamsPaperLive('presets')">+ 전체 팀 프리셋 실시간 동시 시작</button>
             <button id="paperStepBtn" class="primary" style="display:none;" onclick="stepAllPaperTests()">전체 세션 1사이클 동시 진행</button>
             <button id="paperFinishBtn" class="danger" style="display:none;" onclick="finishAllPaperTests()">전체 세션 종료 &amp; 비교 리포트</button>
             <button class="primary" onclick="runPaperReplay()">선택 팀 고속 검증 (즉시 리포트)</button>
             <button class="approve" onclick="runAllTeamsPaperReplay('auto')">운용 중인 모든 팀 일괄 비교</button>
-            <button onclick="runAllTeamsPaperReplay('presets')">5개 팀 프리셋 전체 비교 테스트</button>
+            <button id="paperCompareAllPresetsBtn" onclick="runAllTeamsPaperReplay('presets')">전체 팀 프리셋 일괄 비교 테스트</button>
             <button class="primary" onclick="runYearlyStressTest()">30년 연도별 스트레스 테스트 &amp; 학습</button>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px;padding:7px;background:#0d1422;border:1px solid var(--border);border-radius:8px;font-size:11.5px;">
@@ -1255,13 +1255,22 @@
       badge.className = `badge ${chief.fund_manager_mode_enabled ? 'green' : 'amber'}`;
       document.getElementById('tabFmCount').textContent = String((state.agents || []).filter(a => a.status === 'ACTIVE').length);
 
+      const teamPresetsList = state.team_presets || [];
+      const tpCount = teamPresetsList.length;
+      const presetCountLabelEl = document.getElementById('teamPresetCountLabel');
+      if (presetCountLabelEl) presetCountLabelEl.textContent = `${tpCount}개`;
+      const startAllPresetsBtn = document.getElementById('paperStartAllPresetsBtn');
+      if (startAllPresetsBtn) startAllPresetsBtn.textContent = `+ 전체 팀 프리셋(${tpCount}개) 실시간 동시 시작`;
+      const compareAllPresetsBtn = document.getElementById('paperCompareAllPresetsBtn');
+      if (compareAllPresetsBtn) compareAllPresetsBtn.textContent = `전체 팀 프리셋(${tpCount}개) 일괄 비교`;
+
       const riskStyleMap = {
         LOW: { badge: 'green', label: '초안정 · 원금보장' },
         LOW_MED: { badge: 'blue', label: '안정 · 절세배당' },
         MEDIUM: { badge: 'amber', label: '밸런스 · 중위험' },
         HIGH: { badge: 'red', label: '고수익 · 고위험' },
       };
-      document.getElementById('teamPresetGrid').innerHTML = (state.team_presets || []).map(t => {
+      document.getElementById('teamPresetGrid').innerHTML = teamPresetsList.map(t => {
         const rs = riskStyleMap[t.risk_profile] || { badge: 'blue', label: t.risk_profile };
         const co = t.chief_overrides || {};
         const do_ = t.desk_overrides || {};
@@ -1815,7 +1824,7 @@
             <div class="card" style="border-left:3px solid var(--accent);">
               <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
                 <strong style="font-size:13.5px;">팀별 모의투자 성적 비교 순위 (${cmp.days}일 · $${Number(cmp.initial_capital_cad).toLocaleString()} CAD · 기준 ${cmp.benchmark_symbol})</strong>
-                <span class="badge blue">${cmp.scope === 'active' ? '현재 운용 중인 팀 비교' : '5개 팀 프리셋 전체 비교'}</span>
+                <span class="badge blue">${cmp.scope === 'active' ? '현재 운용 중인 팀 비교' : '전체 팀 프리셋 일괄 비교'}</span>
               </div>
               <div style="overflow-x:auto;">
                 <table style="width:100%;border-collapse:collapse;font-size:12px;">
@@ -2629,7 +2638,7 @@
         scope,
         apply_learning: true,
       };
-      showToast(`${scope === 'presets' ? '5개 팀 프리셋' : '운용 중인 모든 팀'} 일괄 모의투자 비교 실행 중...`);
+      showToast(`${scope === 'presets' ? '전체 팀 프리셋' : '운용 중인 모든 팀'} 일괄 모의투자 비교 실행 중...`);
       const cmp = await api('/api/fund-managers/paper-test/replay-all-teams', {
         method: 'POST',
         body: JSON.stringify(payload),
