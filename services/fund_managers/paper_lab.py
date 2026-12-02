@@ -1409,16 +1409,49 @@ class PaperTradingLab:
                 self._recalc_agent_equity(ag, day_prices, usd_cad)
 
             trades_30d = sum(1 for d in recent_trade_days if (idx - d) <= 30)
+            day_quote_map = {q.symbol: q for q in day_quotes}
             for ag in session.paper_agents:
                 if trades_30d >= desk.max_firm_trades_per_30d or ag.trades_today >= ag.max_daily_trades:
                     break
                 sold = False
                 for pos in list(ag.positions):
                     rec = rec_map.get(pos.symbol)
+                    day_q = day_quote_map.get(pos.symbol)
+                    day_chg_pct = float(day_q.change_pct_1d) if day_q is not None else 0.0
                     pnl_pct = ((pos.market_price - pos.avg_cost) / pos.avg_cost * 100.0) if pos.avg_cost > 0 else 0.0
                     held_days = max(0, (sim_dt.replace(tzinfo=None) - pos.acquired_at.replace(tzinfo=None)).days)
+                    held_val = self.fm_engine._quote_price_in_currency(
+                        pos.market_value, pos.currency, ag.budget_currency, usd_cad
+                    )
+                    pos_weight_pct = ((held_val / ag.total_value) * 100.0) if ag.total_value > 0 else 0.0
+
                     stop_hit = pnl_pct <= -max(6.0, ag.max_drawdown_pct * 0.8)
                     crash_hit = desk.crash_guard_enabled and sig.crash_risk_score >= desk.crash_liquidation_threshold and pos.symbol != "CASH.TO"
+                    flash_crash_hit = (
+                        desk.early_exit_exceptions_enabled
+                        and day_q is not None
+                        and day_chg_pct <= desk.early_flash_crash_1d_pct
+                        and pnl_pct <= -3.0
+                        and pos.symbol != "CASH.TO"
+                    )
+                    peak_drop_hit = (
+                        desk.early_exit_exceptions_enabled
+                        and pos.peak_price >= pos.avg_cost * 1.12
+                        and pos.market_price <= pos.peak_price * (1.0 - desk.early_peak_drop_protect_pct / 100.0)
+                        and pos.symbol != "CASH.TO"
+                    )
+                    early_surge_hit = (
+                        desk.early_exit_exceptions_enabled
+                        and pnl_pct >= desk.early_surge_take_profit_pct
+                        and pos.symbol != "CASH.TO"
+                        and (pos.quantity >= 2.0 or pnl_pct >= desk.early_surge_take_profit_pct + 10.0)
+                    )
+                    conc_trim_hit = (
+                        desk.early_exit_exceptions_enabled
+                        and pos_weight_pct >= desk.early_concentration_trim_pct
+                        and pnl_pct >= 15.0
+                        and pos.symbol != "CASH.TO"
+                    )
                     trail_hit = (
                         sig.phase == MarketCyclePhase.BREAKOUT
                         and pos.peak_price > pos.avg_cost * 1.05
@@ -1426,14 +1459,48 @@ class PaperTradingLab:
                     )
                     profit_hit = sig.phase != MarketCyclePhase.BREAKOUT and pnl_pct >= 18.0 and ag.personality.value != "AGGRESSIVE"
 
-                    should_sell = stop_hit or crash_hit or trail_hit or profit_hit
-                    is_emerg = stop_hit or crash_hit
+                    should_sell = (
+                        stop_hit
+                        or crash_hit
+                        or flash_crash_hit
+                        or peak_drop_hit
+                        or early_surge_hit
+                        or conc_trim_hit
+                        or trail_hit
+                        or profit_hit
+                    )
+                    is_emerg = stop_hit or crash_hit or flash_crash_hit
+                    is_exc = peak_drop_hit or early_surge_hit or conc_trim_hit
                     if should_sell and pos.quantity >= 1.0:
-                        if desk.cra_anti_daytrading_enabled and not is_emerg and held_days < desk.min_holding_days:
+                        allow_early = is_emerg or (is_exc and (not desk.block_same_day_roundtrip or held_days >= 1))
+                        if desk.cra_anti_daytrading_enabled and not allow_early and held_days < desk.min_holding_days:
                             continue
-                        ratio = 0.75 if crash_hit else 0.5
+                        if crash_hit or (stop_hit and pnl_pct <= -10.0):
+                            ratio = 0.75
+                        elif early_surge_hit and not (stop_hit or crash_hit or flash_crash_hit or peak_drop_hit):
+                            ratio = desk.early_surge_trim_ratio
+                        elif conc_trim_hit and not (stop_hit or crash_hit or flash_crash_hit or peak_drop_hit):
+                            ratio = 0.30
+                        else:
+                            ratio = 0.5
                         sell_qty = min(pos.quantity, max(1.0, float(math.floor(pos.quantity * ratio))))
-                        reason = "폭락 CRASH 현금화" if crash_hit else "손절 리스크 관리" if stop_hit else "트레일링 스탑" if trail_hit else "목표수익 실현"
+                        reason = (
+                            "폭락 CRASH 현금화"
+                            if crash_hit
+                            else "손절 리스크 관리"
+                            if stop_hit
+                            else "급하락 서킷브레이커 예외"
+                            if flash_crash_hit
+                            else "고점 대비 급락 수익보호 예외"
+                            if peak_drop_hit
+                            else "급등 부분 익절 예외"
+                            if early_surge_hit
+                            else "단일종목 편중 급팽창 리밸런싱 예외"
+                            if conc_trim_hit
+                            else "트레일링 스탑"
+                            if trail_hit
+                            else "목표수익 실현"
+                        )
                         self._execute_virtual_trade(
                             session=session,
                             agent=ag,
@@ -1922,10 +1989,11 @@ class PaperTradingLab:
 
         # CRA TFSA Compliance verification across simulated trades
         desk = self.repo.get_desk_config()
+        allowed_early_keywords = ("손절", "CRASH", "예외", "급락", "급등", "수익보호", "편중", "해고")
         non_emerg_early = [
             t
             for t in sell_trades
-            if t.holding_days < desk.min_holding_days and "손절" not in t.rationale and "CRASH" not in t.rationale
+            if t.holding_days < desk.min_holding_days and not any(kw in t.rationale for kw in allowed_early_keywords)
         ]
         cra_compliant = len(non_emerg_early) == 0
         cra_note = (

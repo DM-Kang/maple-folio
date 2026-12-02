@@ -797,6 +797,159 @@ class FundManagerTests(unittest.TestCase):
                 {"thinkingLevel": "MEDIUM"},
             )
 
+    def test_cra_early_exit_exception_rules(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            cfg = Settings(MAPLE_HOME=home, MAPLE_DRY_RUN=True, MAPLE_LIVE_MARKET_DATA=False)
+            repo = InvestmentRepository(db_path=home / "early_exc.db", settings=cfg)
+            orch = InvestmentOrchestrator(repo=repo, settings=cfg)
+            engine = FundManagerEngine(repo=repo, orchestrator=orch)
+            overview, recs = orch.ensure_seeded_intelligence()
+            xeqt = next(r for r in recs if r.symbol == "XEQT.TO")
+
+            desk = InstitutionalDeskConfig(min_holding_days=14, max_firm_trades_per_30d=12)
+            repo.save_desk_config(desk)
+
+            # 1) +27% surge after 2 days (qty=10) -> 35% partial take-profit SELL (qty=3.0) & compliance PASS
+            surge_pos = AgentPosition(
+                symbol="XEQT.TO",
+                name=xeqt.name,
+                asset_type=xeqt.asset_type,
+                currency=xeqt.currency,
+                quantity=10.0,
+                avg_cost=round(xeqt.current_price / 1.27, 4),
+                market_price=xeqt.current_price,
+                market_value=round(10.0 * xeqt.current_price, 2),
+                peak_price=xeqt.current_price,
+                acquired_at=utc_now() - timedelta(days=2),
+            )
+            ag_surge = FundManagerAgent(
+                name="급등 예외 테스트 PM",
+                personality=AgentPersonality.AGGRESSIVE,
+                budget_currency=Currency.CAD,
+                allocated_budget=5000.0,
+                cash_balance=4000.0,
+                total_value=round(4000.0 + surge_pos.market_value, 2),
+                peak_value=round(4000.0 + surge_pos.market_value, 2),
+                positions=[surge_pos],
+                allowed_currencies=[Currency.CAD],
+            )
+            repo.save_agent(ag_surge)
+            prop_surge = engine.decide_for_agent(ag_surge, overview, recs, overview.usd_cad_rate)
+            self.assertIsNotNone(prop_surge)
+            assert prop_surge is not None
+            self.assertEqual(prop_surge["side"], OrderSide.SELL)
+            self.assertEqual(prop_surge["quantity"], 3.0)
+            self.assertTrue(prop_surge["is_holding_exception"])
+            self.assertIn("급등 부분 익절 예외", prop_surge["rationale"])
+            v_surge, _ = engine.compliance_officer_review(
+                desk, ag_surge, prop_surge, engine.compute_firm_metrics(overview.usd_cad_rate), xeqt
+            )
+            self.assertEqual(v_surge, DeskVerdict.PASS)
+
+            # 2) Peak +16% then -11% drop after 2 days -> 50% protective SELL
+            peak_pos = AgentPosition(
+                symbol="XEQT.TO",
+                name=xeqt.name,
+                asset_type=xeqt.asset_type,
+                currency=xeqt.currency,
+                quantity=10.0,
+                avg_cost=round(xeqt.current_price / 1.0324, 4),
+                market_price=xeqt.current_price,
+                market_value=round(10.0 * xeqt.current_price, 2),
+                peak_price=round(xeqt.current_price / 0.89, 4),
+                acquired_at=utc_now() - timedelta(days=2),
+            )
+            ag_peak = FundManagerAgent(
+                name="고점 하락 보호 테스트 PM",
+                personality=AgentPersonality.BALANCED,
+                budget_currency=Currency.CAD,
+                allocated_budget=5000.0,
+                cash_balance=4000.0,
+                total_value=round(4000.0 + peak_pos.market_value, 2),
+                peak_value=round(4000.0 + peak_pos.market_value, 2),
+                positions=[peak_pos],
+                allowed_currencies=[Currency.CAD],
+            )
+            prop_peak = engine.decide_for_agent(ag_peak, overview, recs, overview.usd_cad_rate)
+            self.assertIsNotNone(prop_peak)
+            assert prop_peak is not None
+            self.assertEqual(prop_peak["side"], OrderSide.SELL)
+            self.assertEqual(prop_peak["quantity"], 5.0)
+            self.assertTrue(prop_peak["is_holding_exception"])
+            self.assertIn("수익보호 예외", prop_peak["rationale"])
+
+            # 3) Single-day flash crash (-8.5% 1d change, -4% PnL) after 2 days -> 50% emergency SELL
+            from unittest.mock import patch
+
+            xeqt_q = orch.market_provider.get_quote("XEQT.TO")
+            assert xeqt_q is not None
+            crashed_q = xeqt_q.model_copy(update={"change_pct_1d": -8.5})
+            flash_pos = AgentPosition(
+                symbol="XEQT.TO",
+                name=xeqt.name,
+                asset_type=xeqt.asset_type,
+                currency=xeqt.currency,
+                quantity=10.0,
+                avg_cost=round(xeqt.current_price / 0.96, 4),
+                market_price=xeqt.current_price,
+                market_value=round(10.0 * xeqt.current_price, 2),
+                peak_price=round(xeqt.current_price / 0.96, 4),
+                acquired_at=utc_now() - timedelta(days=2),
+            )
+            ag_flash = FundManagerAgent(
+                name="단일일 급락 테스트 PM",
+                personality=AgentPersonality.BALANCED,
+                budget_currency=Currency.CAD,
+                allocated_budget=5000.0,
+                cash_balance=4000.0,
+                total_value=round(4000.0 + flash_pos.market_value, 2),
+                peak_value=round(4000.0 + flash_pos.market_value, 2),
+                positions=[flash_pos],
+                allowed_currencies=[Currency.CAD],
+            )
+            with patch.object(orch.market_provider, "get_quote", return_value=crashed_q):
+                prop_flash = engine.decide_for_agent(ag_flash, overview, recs, overview.usd_cad_rate)
+            self.assertIsNotNone(prop_flash)
+            assert prop_flash is not None
+            self.assertEqual(prop_flash["side"], OrderSide.SELL)
+            self.assertEqual(prop_flash["quantity"], 5.0)
+            self.assertTrue(prop_flash["is_emergency_stop_loss"])
+            self.assertTrue(prop_flash["is_holding_exception"])
+            self.assertIn("서킷브레이커 예외", prop_flash["rationale"])
+
+            # 4) Concentration drift (weight >= 40%, +18% gain) after 2 days -> 30% trim SELL
+            conc_pos = AgentPosition(
+                symbol="XEQT.TO",
+                name=xeqt.name,
+                asset_type=xeqt.asset_type,
+                currency=xeqt.currency,
+                quantity=100.0,
+                avg_cost=round(xeqt.current_price / 1.18, 4),
+                market_price=xeqt.current_price,
+                market_value=round(100.0 * xeqt.current_price, 2),
+                peak_price=xeqt.current_price,
+                acquired_at=utc_now() - timedelta(days=2),
+            )
+            ag_conc = FundManagerAgent(
+                name="편중 리밸런싱 테스트 PM",
+                personality=AgentPersonality.BALANCED,
+                budget_currency=Currency.CAD,
+                allocated_budget=5000.0,
+                cash_balance=1000.0,
+                total_value=round(1000.0 + conc_pos.market_value, 2),
+                peak_value=round(1000.0 + conc_pos.market_value, 2),
+                positions=[conc_pos],
+                allowed_currencies=[Currency.CAD],
+            )
+            prop_conc = engine.decide_for_agent(ag_conc, overview, recs, overview.usd_cad_rate)
+            self.assertIsNotNone(prop_conc)
+            assert prop_conc is not None
+            self.assertEqual(prop_conc["side"], OrderSide.SELL)
+            self.assertEqual(prop_conc["quantity"], 30.0)
+            self.assertTrue(prop_conc["is_holding_exception"])
+            self.assertIn("편중 급팽창 리밸런싱 예외", prop_conc["rationale"])
+
 
 if __name__ == "__main__":
     unittest.main()

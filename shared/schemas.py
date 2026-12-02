@@ -433,6 +433,12 @@ class InstitutionalDeskConfig(BaseModel):
     min_holding_days: int = Field(default=14, ge=0, le=365)
     block_same_day_roundtrip: bool = True
     cra_anti_daytrading_enabled: bool = True
+    early_exit_exceptions_enabled: bool = True
+    early_surge_take_profit_pct: float = Field(default=25.0, ge=10.0, le=200.0)
+    early_surge_trim_ratio: float = Field(default=0.35, ge=0.10, le=0.75)
+    early_peak_drop_protect_pct: float = Field(default=10.0, ge=3.0, le=30.0)
+    early_flash_crash_1d_pct: float = Field(default=-7.0, ge=-30.0, le=-3.0)
+    early_concentration_trim_pct: float = Field(default=40.0, ge=20.0, le=80.0)
     crash_guard_enabled: bool = True
     crash_buy_freeze_threshold: float = Field(default=65.0, ge=20.0, le=95.0)
     crash_liquidation_threshold: float = Field(default=80.0, ge=40.0, le=100.0)

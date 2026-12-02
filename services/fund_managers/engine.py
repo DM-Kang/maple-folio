@@ -1102,12 +1102,14 @@ class FundManagerEngine:
         sig = overview.cycle_signal
         now_naive = utc_now().replace(tzinfo=None)
 
-        # 1. Check existing holdings for SELL / stop-loss / crash liquidation / trailing stop / trim
+        # 1. Check existing holdings for SELL / stop-loss / crash liquidation / early-exit exceptions / trailing stop / trim
         for pos in agent.positions:
             rec = rec_map.get(pos.symbol)
+            pos_quote = self.orchestrator.market_provider.get_quote(pos.symbol)
             pnl_pct = ((pos.market_price - pos.avg_cost) / pos.avg_cost * 100.0) if pos.avg_cost > 0 else 0.0
             should_sell = False
             is_emergency_stop_loss = False
+            is_holding_exception = False
             sell_ratio = 0.5
             reason_tag = ""
             held_val = self._quote_price_in_currency(
@@ -1118,6 +1120,7 @@ class FundManagerEngine:
             if pnl_pct <= -max(6.0, agent.max_drawdown_pct * 0.8):
                 should_sell = True
                 is_emergency_stop_loss = True
+                sell_ratio = 0.75 if pnl_pct <= -10.0 else 0.5
                 reason_tag = f"손절 리스크 관리(평가손익 {pnl_pct:.1f}%)"
             elif (
                 desk.crash_guard_enabled
@@ -1128,26 +1131,78 @@ class FundManagerEngine:
                 is_emergency_stop_loss = True
                 sell_ratio = 0.75
                 reason_tag = f"시장 폭락 경보(CRASH {sig.crash_risk_score:.0f}점) 방어적 현금화"
-            elif sig.phase == MarketCyclePhase.BREAKOUT:
-                if (
-                    pos.peak_price > pos.avg_cost * 1.05
-                    and pos.market_price <= pos.peak_price * (1.0 - desk.trailing_stop_pct / 100.0)
-                ):
-                    should_sell = True
-                    drop_pct = (1.0 - pos.market_price / max(pos.peak_price, 0.01)) * 100.0
+            elif (
+                desk.early_exit_exceptions_enabled
+                and pos_quote is not None
+                and pos_quote.change_pct_1d <= desk.early_flash_crash_1d_pct
+                and pnl_pct <= -3.0
+                and pos.symbol != "CASH.TO"
+            ):
+                should_sell = True
+                is_emergency_stop_loss = True
+                is_holding_exception = True
+                sell_ratio = 0.50
+                reason_tag = f"급하락 서킷브레이커 예외(일간 {pos_quote.change_pct_1d:.1f}%, 평가손익 {pnl_pct:.1f}%)"
+            elif (
+                sig.phase == MarketCyclePhase.BREAKOUT
+                and pos.peak_price > pos.avg_cost * 1.05
+                and pos.market_price <= pos.peak_price * (1.0 - desk.trailing_stop_pct / 100.0)
+            ):
+                should_sell = True
+                drop_pct = (1.0 - pos.market_price / max(pos.peak_price, 0.01)) * 100.0
+                if desk.early_exit_exceptions_enabled and drop_pct >= desk.early_peak_drop_protect_pct:
+                    is_holding_exception = True
+                    reason_tag = f"트레일링 스탑 수익보호 예외(고점 대비 -{drop_pct:.1f}%)"
+                else:
                     reason_tag = f"트레일링 스탑 수익 잠금(고점 대비 -{drop_pct:.1f}%)"
+            elif (
+                desk.early_exit_exceptions_enabled
+                and pos.peak_price >= pos.avg_cost * 1.12
+                and pos.market_price <= pos.peak_price * (1.0 - desk.early_peak_drop_protect_pct / 100.0)
+                and pos.symbol != "CASH.TO"
+            ):
+                drop_pct = (1.0 - pos.market_price / max(pos.peak_price, 0.01)) * 100.0
+                should_sell = True
+                is_holding_exception = True
+                sell_ratio = 0.50
+                reason_tag = f"급등 후 고점 대비 급락 수익보호 예외(고점 대비 -{drop_pct:.1f}%)"
+            elif (
+                desk.early_exit_exceptions_enabled
+                and pnl_pct >= desk.early_surge_take_profit_pct
+                and pos.symbol != "CASH.TO"
+                and (pos.quantity >= 2.0 or pnl_pct >= desk.early_surge_take_profit_pct + 10.0)
+            ):
+                should_sell = True
+                is_holding_exception = True
+                sell_ratio = desk.early_surge_trim_ratio
+                reason_tag = f"급등 부분 익절 예외(평가수익 +{pnl_pct:.1f}%, {int(desk.early_surge_trim_ratio * 100)}% 분할 매도)"
+            elif (
+                desk.early_exit_exceptions_enabled
+                and pos_weight * 100.0 >= desk.early_concentration_trim_pct
+                and pnl_pct >= 15.0
+                and pos.symbol != "CASH.TO"
+            ):
+                should_sell = True
+                is_holding_exception = True
+                sell_ratio = 0.30
+                reason_tag = f"단일종목 편중 급팽창 리밸런싱 예외(비중 {pos_weight * 100:.1f}%, 수익 +{pnl_pct:.1f}%)"
             elif (
                 desk.crash_guard_enabled
                 and sig.crash_risk_score >= desk.crash_buy_freeze_threshold
                 and pos.symbol != "CASH.TO"
                 and (
                     pos.asset_type == AssetType.STOCK
-                    or ((pos_q := self.orchestrator.market_provider.get_quote(pos.symbol)) is not None and pos_q.volatility_pct >= 22.0)
+                    or (pos_quote is not None and pos_quote.volatility_pct >= 22.0)
                 )
             ):
                 should_sell = True
-                sell_ratio = 0.30
-                reason_tag = f"하락 경계(DEFENSIVE {sig.crash_risk_score:.0f}점) 고변동 비중 축소"
+                if desk.early_exit_exceptions_enabled and pnl_pct <= -4.0:
+                    is_holding_exception = True
+                    sell_ratio = 0.35
+                    reason_tag = f"하락 경계(DEFENSIVE {sig.crash_risk_score:.0f}점) 손실 종목 선제 축소 예외(평가손익 {pnl_pct:.1f}%)"
+                else:
+                    sell_ratio = 0.30
+                    reason_tag = f"하락 경계(DEFENSIVE {sig.crash_risk_score:.0f}점) 고변동 비중 축소"
             elif (
                 sig.overheat_score >= desk.overheat_fomo_threshold
                 and pos.symbol != "CASH.TO"
@@ -1157,7 +1212,11 @@ class FundManagerEngine:
                 should_sell = True
                 sell_ratio = 0.35
                 reason_tag = "단기 과열(OVERHEAT) 부분 수익 잠금 리밸런싱"
-            elif pnl_pct >= 18.0 and agent.personality != AgentPersonality.AGGRESSIVE:
+            elif (
+                sig.phase != MarketCyclePhase.BREAKOUT
+                and pnl_pct >= 18.0
+                and agent.personality != AgentPersonality.AGGRESSIVE
+            ):
                 should_sell = True
                 reason_tag = f"목표 수익 실현(평가수익 {pnl_pct:.1f}%)"
             elif overview.regime == MarketRegime.RISK_OFF and agent.personality in {
@@ -1171,13 +1230,16 @@ class FundManagerEngine:
                 reason_tag = f"추천도 하락({rec.score:.1f}%)"
 
             if should_sell and pos.quantity >= 1.0:
+                held_days = max(0, (now_naive - pos.acquired_at.replace(tzinfo=None)).days)
                 if desk.cra_anti_daytrading_enabled:
                     if desk.block_same_day_roundtrip and self._has_same_day_opposite_trade(
                         pos.symbol, OrderSide.SELL
                     ):
                         continue
-                    held_days = (now_naive - pos.acquired_at.replace(tzinfo=None)).days
-                    if not is_emergency_stop_loss and held_days < desk.min_holding_days:
+                    allow_early_exception = is_emergency_stop_loss or (
+                        is_holding_exception and (not desk.block_same_day_roundtrip or held_days >= 1)
+                    )
+                    if not allow_early_exception and held_days < desk.min_holding_days:
                         continue
                 sell_qty = max(1.0, float(math.floor(pos.quantity * sell_ratio)))
                 sell_qty = min(sell_qty, pos.quantity)
@@ -1202,6 +1264,7 @@ class FundManagerEngine:
                     "rec": rec,
                     "rationale": rationale,
                     "is_emergency_stop_loss": is_emergency_stop_loss,
+                    "is_holding_exception": bool(is_emergency_stop_loss or is_holding_exception),
                 }
 
         # 2. Evaluate BUY candidates within allowed universe, budget, and 5-stage market cycle
@@ -2002,7 +2065,7 @@ class FundManagerEngine:
                     f"[준법감시 CRA {'거부(VETO)' if verdict == DeskVerdict.VETO else '경고'}] "
                     f"{symbol} 당일 반대 매매(왕복 데이트레이딩)는 TFSA 사업소득 과세 위험으로 차단됩니다.",
                 )
-            if side == OrderSide.SELL and not proposal.get("is_emergency_stop_loss"):
+            if side == OrderSide.SELL and not proposal.get("is_emergency_stop_loss") and not proposal.get("is_holding_exception"):
                 held_pos = next((p for p in agent.positions if p.symbol == symbol), None)
                 if held_pos:
                     held_days = (utc_now().replace(tzinfo=None) - held_pos.acquired_at.replace(tzinfo=None)).days
