@@ -16,6 +16,7 @@ from shared.schemas import (
     TargetAllocationItem,
     TFSAAccountSnapshot,
     TFSATransaction,
+    us_dividend_withholding_ratio,
     utc_now,
 )
 
@@ -37,8 +38,10 @@ class TFSAPlannerService:
         total_target_pct = sum(t.target_weight_pct for t in targets)
 
         actions: list[dict[str, Any]] = []
+        target_syms: set[str] = set()
         for t in targets:
             sym = t.symbol.strip().upper()
+            target_syms.add(sym)
             q = universe_map.get(sym)
             held = held_map.get(sym)
             price = q.price if q else (held.market_price if held else 0.0)
@@ -79,10 +82,57 @@ class TFSAPlannerService:
                 }
             )
 
+        # Include held positions missing from targets as 0% target SELL candidates
+        for held in snapshot.positions:
+            sym = held.symbol.strip().upper()
+            if sym in target_syms or held.quantity <= 0:
+                continue
+            q = universe_map.get(sym)
+            price = q.price if q else held.market_price
+            currency = q.currency if q else held.currency
+            price_cad = price * usd_cad if currency == Currency.USD else price
+            current_cad = held.market_value_cad
+            current_pct = round((current_cad / investable_cad) * 100.0, 2) if investable_cad > 0 else 0.0
+            shares = float(math.floor(held.quantity)) if held.quantity >= 1.0 else round(held.quantity, 4)
+            alt_sym, alt_note = CAD_CDR_ALTERNATIVES.get(sym, ("", ""))
+            actions.append(
+                {
+                    "symbol": sym,
+                    "currency": currency.value,
+                    "current_pct": current_pct,
+                    "target_pct": 0.0,
+                    "current_cad": round(current_cad, 2),
+                    "target_cad": 0.0,
+                    "delta_cad": round(-current_cad, 2),
+                    "side": OrderSide.SELL.value if shares > 0 else "HOLD",
+                    "shares": shares,
+                    "estimated_price": price,
+                    "estimated_order_cad": round(shares * price_cad, 2),
+                    "cad_alternative": alt_sym,
+                    "cad_alternative_note": alt_note,
+                }
+            )
+
+        # Execute SELLs before BUYs so proceeds fund purchases cleanly
+        order_rank = {OrderSide.SELL.value: 0, OrderSide.BUY.value: 1, "HOLD": 2}
+        actions.sort(key=lambda a: (order_rank.get(str(a["side"]), 2), -abs(float(a["delta_cad"]))))
+        sell_proceeds = round(
+            sum(float(a["estimated_order_cad"]) for a in actions if a["side"] == OrderSide.SELL.value), 2
+        )
+        buy_required = round(
+            sum(float(a["estimated_order_cad"]) for a in actions if a["side"] == OrderSide.BUY.value), 2
+        )
+        avail_cash = round(
+            max(0.0, snapshot.cash_cad + snapshot.cash_usd * usd_cad + extra_cash_cad + sell_proceeds), 2
+        )
+
         return {
             "investable_total_cad": round(investable_cad, 2),
             "extra_cash_cad": round(extra_cash_cad, 2),
             "total_target_pct": round(total_target_pct, 2),
+            "sell_proceeds_cad": sell_proceeds,
+            "buy_required_cad": buy_required,
+            "cash_shortfall_cad": round(max(0.0, buy_required - avail_cash), 2),
             "actions": actions,
         }
 
@@ -100,7 +150,8 @@ class TFSAPlannerService:
             q = universe_map.get(pos.symbol)
             yield_pct = q.dividend_yield_pct if q else 0.0
             gross = pos.market_value_cad * (yield_pct / 100.0)
-            withholding = gross * 0.15 if pos.currency == Currency.USD else 0.0
+            wh_ratio = us_dividend_withholding_ratio(pos.symbol, pos.currency)
+            withholding = gross * 0.15 * wh_ratio
             net = gross - withholding
             gross_annual_cad += gross
             us_withholding_cad += withholding
@@ -162,16 +213,20 @@ class TFSAPlannerService:
         total_contrib = 0.0
         total_withdrawals = 0.0
 
+        monthly_contrib: dict[int, float] = {m: 0.0 for m in range(1, 13)}
         for tx in txs:
             amt = float(tx.amount_cad)
             try:
                 tx_yr = int(tx.tx_date[:4])
+                tx_mo = max(1, min(12, int(tx.tx_date[5:7]))) if len(tx.tx_date) >= 7 else 12
             except Exception:
                 tx_yr = cur_year
+                tx_mo = 12
             if tx.tx_type.upper() == "CONTRIBUTION":
                 total_contrib += amt
                 if tx_yr == cur_year:
                     contrib_this_year += amt
+                    monthly_contrib[tx_mo] += amt
             elif tx.tx_type.upper() == "WITHDRAWAL":
                 total_withdrawals += amt
                 if tx_yr == cur_year:
@@ -180,7 +235,13 @@ class TFSAPlannerService:
         base_room = settings.tfsa_available_room_cad
         remaining_this_year = round(base_room - contrib_this_year, 2)
         over_contrib_cad = round(max(0.0, -remaining_this_year), 2)
-        estimated_monthly_penalty = round(over_contrib_cad * 0.01, 2)
+        cum_m = 0.0
+        monthly_excesses: list[float] = []
+        for m in range(1, 13):
+            cum_m += monthly_contrib[m]
+            monthly_excesses.append(max(0.0, cum_m - base_room))
+        peak_monthly_excess = round(max(monthly_excesses + [over_contrib_cad]), 2)
+        estimated_monthly_penalty = round(peak_monthly_excess * 0.01, 2)
         next_year_restored = round(
             max(0.0, remaining_this_year) + withdrawals_this_year + settings.tfsa_annual_limit_cad,
             2,
@@ -193,7 +254,9 @@ class TFSAPlannerService:
             "withdrawals_this_year_cad": round(withdrawals_this_year, 2),
             "remaining_room_this_year_cad": remaining_this_year,
             "over_contribution_cad": over_contrib_cad,
+            "cra_peak_monthly_excess_cad": peak_monthly_excess,
             "cra_monthly_penalty_cad": estimated_monthly_penalty,
+            "room_basis_note": "base_available_room_cad는 연초(1월 1일) 기준 기여 가능 한도이며, 당해 인출액은 익년 1월 1일에 복원됩니다.",
             "next_year_jan1_projected_room_cad": next_year_restored,
             "total_ledger_contributions_cad": round(total_contrib, 2),
             "total_ledger_withdrawals_cad": round(total_withdrawals, 2),

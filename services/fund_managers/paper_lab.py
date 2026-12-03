@@ -18,6 +18,7 @@ from services.fund_managers.engine import (
 )
 from services.market_data.cycle import evaluate_market_cycle
 from shared.schemas import (
+    SAFE_CASH_SYMBOLS,
     AgentExecutionPolicy,
     AgentLearningMemory,
     AgentPosition,
@@ -33,6 +34,7 @@ from shared.schemas import (
     InstitutionalDeskConfig,
     MarketCyclePhase,
     MarketIndex,
+    us_dividend_withholding_ratio,
     MarketOverview,
     MarketRegime,
     NewsItem,
@@ -508,6 +510,38 @@ class PaperTradingLab:
             else 0.0
         )
 
+    def _accrue_dividends(
+        self,
+        session: PaperTestSession,
+        quote_map: dict[str, AssetQuote],
+        usd_cad_rate: float,
+        elapsed_years: float,
+    ) -> float:
+        """Accrue pro-rata net TFSA dividends (after 15% US withholding drag) into agent cash."""
+        if elapsed_years <= 0.0:
+            return 0.0
+        total_div = 0.0
+        for ag in session.paper_agents:
+            for pos in ag.positions:
+                if pos.quantity <= 0:
+                    continue
+                q = quote_map.get(pos.symbol)
+                yield_pct = float(q.dividend_yield_pct) if q else 0.0
+                if yield_pct <= 0.0:
+                    continue
+                gross_native = pos.quantity * pos.market_price * (yield_pct / 100.0) * elapsed_years
+                gross_cad = self.fm_engine._quote_price_in_currency(
+                    gross_native, pos.currency, ag.budget_currency, usd_cad_rate
+                )
+                wh_ratio = us_dividend_withholding_ratio(pos.symbol, pos.currency)
+                net_cad = gross_cad * (1.0 - 0.15 * wh_ratio)
+                if net_cad > 0.0:
+                    ag.cash_balance = round(ag.cash_balance + net_cad, 2)
+                    total_div += net_cad
+        if total_div > 0.0:
+            session.total_dividends_cad = round(session.total_dividends_cad + total_div, 2)
+        return round(total_div, 2)
+
     def _execute_virtual_trade(
         self,
         session: PaperTestSession,
@@ -525,23 +559,47 @@ class PaperTradingLab:
         sim_dt: datetime,
         sim_label: str,
     ) -> PaperTradeRecord:
-        value_cad = round(
-            self.fm_engine._quote_price_in_currency(qty * price, currency, Currency.CAD, usd_cad_rate),
+        ps = self.repo.get_portfolio_settings()
+        desk = self.repo.get_desk_config()
+        base_bps = 2.0 if symbol in SAFE_CASH_SYMBOLS else (5.0 if asset_type == AssetType.ETF else 12.0)
+        slip_bps = min(base_bps, float(desk.max_slippage_bps))
+        exec_price = round(
+            price * (1.0 + slip_bps / 10000.0 if side == OrderSide.BUY else 1.0 - slip_bps / 10000.0),
+            4,
+        )
+        fx_rate_pct = float(ps.ws_fx_fee_pct) if (currency == Currency.USD and not ps.ws_has_usd_account) else 0.0
+
+        if side == OrderSide.BUY:
+            unit_gross_cad = self.fm_engine._quote_price_in_currency(
+                exec_price, currency, Currency.CAD, usd_cad_rate
+            )
+            unit_all_in_cad = unit_gross_cad * (1.0 + fx_rate_pct / 100.0)
+            if unit_all_in_cad > 0 and (qty * unit_all_in_cad) > agent.cash_balance:
+                affordable = float(math.floor(agent.cash_balance / unit_all_in_cad))
+                if affordable >= 1.0:
+                    qty = affordable
+
+        gross_cad = round(
+            self.fm_engine._quote_price_in_currency(qty * exec_price, currency, Currency.CAD, usd_cad_rate),
             2,
         )
+        ref_cad = self.fm_engine._quote_price_in_currency(qty * price, currency, Currency.CAD, usd_cad_rate)
+        slippage_cad = round(abs(gross_cad - ref_cad), 2)
+        fx_fee_cad = round(gross_cad * (fx_rate_pct / 100.0), 2) if fx_rate_pct > 0.0 else 0.0
+        value_cad = gross_cad
         realized_pnl_cad = 0.0
         holding_days = 0
 
         if side == OrderSide.BUY:
-            agent.cash_balance = round(max(0.0, agent.cash_balance - value_cad), 2)
+            agent.cash_balance = round(max(0.0, agent.cash_balance - gross_cad - fx_fee_cad), 2)
             existing = next((p for p in agent.positions if p.symbol == symbol), None)
             if existing:
                 tot = existing.quantity + qty
-                existing.avg_cost = round(((existing.quantity * existing.avg_cost) + (qty * price)) / tot, 4)
+                existing.avg_cost = round(((existing.quantity * existing.avg_cost) + (qty * exec_price)) / tot, 4)
                 existing.quantity = round(tot, 4)
-                existing.market_price = price
-                existing.peak_price = round(max(existing.peak_price or 0.0, price), 4)
-                existing.market_value = round(existing.quantity * price, 2)
+                existing.market_price = exec_price
+                existing.peak_price = round(max(existing.peak_price or 0.0, exec_price), 4)
+                existing.market_value = round(existing.quantity * exec_price, 2)
             else:
                 agent.positions.append(
                     AgentPosition(
@@ -550,10 +608,10 @@ class PaperTradingLab:
                         asset_type=asset_type,
                         currency=currency,
                         quantity=qty,
-                        avg_cost=price,
-                        market_price=price,
-                        market_value=round(qty * price, 2),
-                        peak_price=price,
+                        avg_cost=exec_price,
+                        market_price=exec_price,
+                        market_value=round(qty * exec_price, 2),
+                        peak_price=exec_price,
                         acquired_at=sim_dt,
                     )
                 )
@@ -564,23 +622,24 @@ class PaperTradingLab:
                     0,
                     (sim_dt.replace(tzinfo=None) - existing.acquired_at.replace(tzinfo=None)).days,
                 )
-                realized_native = (price - existing.avg_cost) * qty
-                realized_pnl_cad = round(
-                    self.fm_engine._quote_price_in_currency(realized_native, currency, Currency.CAD, usd_cad_rate),
-                    2,
+                realized_native = (exec_price - existing.avg_cost) * qty
+                gross_realized_cad = self.fm_engine._quote_price_in_currency(
+                    realized_native, currency, Currency.CAD, usd_cad_rate
                 )
+                realized_pnl_cad = round(gross_realized_cad - fx_fee_cad, 2)
                 agent.realized_pnl = round(agent.realized_pnl + realized_pnl_cad, 2)
                 rem = round(existing.quantity - qty, 4)
                 if rem <= 0:
                     agent.positions = [p for p in agent.positions if p.symbol != symbol]
                 else:
                     existing.quantity = rem
-                    existing.market_price = price
-                    existing.market_value = round(rem * price, 2)
+                    existing.market_price = exec_price
+                    existing.market_value = round(rem * exec_price, 2)
                     existing.last_partial_trim_at = sim_dt
-                    existing.last_partial_trim_price = round(price, 4)
-            agent.cash_balance = round(agent.cash_balance + value_cad, 2)
+                    existing.last_partial_trim_price = round(exec_price, 4)
+            agent.cash_balance = round(agent.cash_balance + max(0.0, gross_cad - fx_fee_cad), 2)
 
+        session.total_fees_cad = round(session.total_fees_cad + fx_fee_cad + slippage_cad, 2)
         agent.trades_today += 1
         agent.last_action_at = sim_dt
         rec = PaperTradeRecord(
@@ -592,10 +651,12 @@ class PaperTradingLab:
             symbol=symbol,
             side=side,
             quantity=qty,
-            price=round(price, 4),
+            price=round(exec_price, 4),
             currency=currency,
             value_cad=value_cad,
             realized_pnl_cad=realized_pnl_cad,
+            fx_fee_cad=fx_fee_cad,
+            slippage_cad=slippage_cad,
             holding_days=holding_days,
             market_phase=market_phase,
             rationale=rationale,
@@ -735,9 +796,22 @@ class PaperTradingLab:
         usd_cad = overview.usd_cad_rate
         chief, desk = self._resolve_team_overrides_for_session(session)
         quotes = self.orchestrator.market_provider.list_universe()
+        quote_map = {q.symbol: q for q in quotes}
         price_map = {q.symbol: q.price for q in quotes}
         today = utc_now().date()
         phase = overview.cycle_signal.phase.value
+
+        if session.cycles_run >= 1:
+            elapsed_years = 0.25 / 365.0
+            if session.trades:
+                last_dt = max(t.timestamp for t in session.trades)
+                delta_days = max(
+                    0.0,
+                    min(7.0, (utc_now().replace(tzinfo=None) - last_dt.replace(tzinfo=None)).total_seconds() / 86400.0),
+                )
+                if delta_days > 0.01:
+                    elapsed_years = delta_days / 365.0
+            self._accrue_dividends(session, quote_map, usd_cad, elapsed_years)
 
         for ag in session.paper_agents:
             ag.trades_today = 0
@@ -839,7 +913,7 @@ class PaperTradingLab:
         usd_cad: float,
         phase: str,
     ) -> list[dict[str, Any]]:
-        """Liquidate and auto-replace severely underperforming or suspended PMs inside a paper session."""
+        """Apply Smart Handover when replacing severely underperforming or suspended PMs inside a paper session."""
         if len(session.paper_agents) <= 1 or not chief.talent_review_enabled:
             return []
 
@@ -856,31 +930,6 @@ class PaperTradingLab:
 
             fired_name = ag.name
             fired_ret = ag.return_pct
-            reason_tag = (
-                f"모의투자 대장 자동 해고 교체 (수익률 {fired_ret:+.2f}%, 상태 {ag.status.value})"
-            )
-            for pos in list(ag.positions):
-                if pos.quantity <= 0:
-                    continue
-                px = float(price_map.get(pos.symbol, pos.market_price) or pos.market_price)
-                self._execute_virtual_trade(
-                    session=session,
-                    agent=ag,
-                    symbol=pos.symbol,
-                    name=pos.name,
-                    asset_type=pos.asset_type,
-                    currency=pos.currency,
-                    side=OrderSide.SELL,
-                    qty=pos.quantity,
-                    price=px,
-                    usd_cad_rate=usd_cad,
-                    market_phase=phase,
-                    rationale=reason_tag,
-                    sim_dt=utc_now(),
-                    sim_label=f"Talent Replace C#{session.cycles_run}",
-                )
-            self._recalc_agent_equity(ag, price_map, usd_cad)
-
             chosen = next((p for p in prioritized if str(p["name"]) not in used_names), None)
             if chosen is None and prioritized:
                 chosen = next((p for p in prioritized if str(p["name"]) != fired_name), prioritized[0])
@@ -888,17 +937,53 @@ class PaperTradingLab:
                 continue
 
             new_ag = self.fm_engine._build_agent_from_preset(chosen)
-            transfer_cad = round(max(100.0, float(ag.total_value or ag.allocated_budget)), 2)
-            new_ag.allocated_budget = transfer_cad
-            new_ag.cash_balance = transfer_cad
-            new_ag.total_value = transfer_cad
-            new_ag.peak_value = transfer_cad
             new_ag.budget_currency = Currency.CAD
             new_ag.team_id = ag.team_id
             new_ag.team_name = ag.team_name
             if ag.ai_provider and ag.ai_provider != "deterministic":
                 new_ag.ai_provider = ag.ai_provider
                 new_ag.ai_model = ag.ai_model
+
+            handed_over_symbols: list[str] = []
+            liquidated_symbols: list[str] = []
+            for pos in list(ag.positions):
+                if pos.quantity <= 0:
+                    continue
+                px = float(price_map.get(pos.symbol, pos.market_price) or pos.market_price)
+                liq_reason = self.fm_engine._smart_handover_liquidation_reason(pos, px, new_ag)
+                if liq_reason:
+                    reason_tag = (
+                        f"모의투자 대장 자동 해고 선별 정리 ({liq_reason} · '{fired_name}' {fired_ret:+.2f}%, 상태 {ag.status.value})"
+                    )
+                    self._execute_virtual_trade(
+                        session=session,
+                        agent=ag,
+                        symbol=pos.symbol,
+                        name=pos.name,
+                        asset_type=pos.asset_type,
+                        currency=pos.currency,
+                        side=OrderSide.SELL,
+                        qty=pos.quantity,
+                        price=px,
+                        usd_cad_rate=usd_cad,
+                        market_phase=phase,
+                        rationale=reason_tag,
+                        sim_dt=utc_now(),
+                        sim_label=f"Talent Replace C#{session.cycles_run}",
+                    )
+                    liquidated_symbols.append(pos.symbol)
+                else:
+                    handed_over_symbols.append(pos.symbol)
+            self._recalc_agent_equity(ag, price_map, usd_cad)
+
+            new_ag.positions = [p.model_copy(deep=True) for p in ag.positions if p.quantity > 0]
+            new_ag.cash_balance = round(max(0.0, float(ag.cash_balance)), 2)
+            self._recalc_agent_equity(new_ag, price_map, usd_cad)
+            transfer_cad = round(max(100.0, float(new_ag.total_value or ag.total_value or ag.allocated_budget)), 2)
+            new_ag.allocated_budget = transfer_cad
+            new_ag.peak_value = transfer_cad
+            new_ag.return_pct = 0.0
+            new_ag.drawdown_pct = 0.0
             session.paper_agents[idx] = new_ag
             used_names.add(new_ag.name)
             replacements.append(
@@ -909,13 +994,20 @@ class PaperTradingLab:
                     "fired_return_pct": fired_ret,
                     "hired_agent": new_ag.name,
                     "transfer_budget_cad": transfer_cad,
+                    "handed_over_symbols": handed_over_symbols,
+                    "liquidated_symbols": liquidated_symbols,
                 }
+            )
+            handover_desc = (
+                f", 현물 인계: {', '.join(handed_over_symbols)}" if handed_over_symbols else ""
+            ) + (
+                f", 선별 정리: {', '.join(liquidated_symbols)}" if liquidated_symbols else ""
             )
             self.repo.append_audit_log(
                 AuditLogEntry(
                     event_type="PAPER_PM_REPLACED",
                     symbol=new_ag.name,
-                    summary=f"[모의투자 자동 교체] {session.team_name or session.name}: '{fired_name}'({fired_ret:+.2f}%) 해고 → '{new_ag.name}' (${transfer_cad:,.2f} CAD) 채용",
+                    summary=f"[모의투자 조건부 현물 인계] {session.team_name or session.name}: '{fired_name}'({fired_ret:+.2f}%) 해고 → '{new_ag.name}' (${transfer_cad:,.2f} CAD{handover_desc})",
                 )
             )
         return replacements
@@ -1378,9 +1470,12 @@ class PaperTradingLab:
                     continue
                 p_now = day_prices[sym]
                 p_prev = aligned[sym][idx - 1] if idx > 0 else p_now
-                p_20 = aligned[sym][max(0, idx - 20)]
+                lookback_idx = max(0, idx - 60)
+                p_ref = aligned[sym][lookback_idx]
                 r1 = ((p_now - p_prev) / max(p_prev, 0.01)) * 100.0
-                r3m = ((p_now - p_20) / max(p_20, 0.01)) * 150.0
+                bars = max(1, idx - lookback_idx)
+                raw_3m = ((p_now - p_ref) / max(p_ref, 0.01)) * 100.0
+                r3m = raw_3m * (60.0 / bars) if idx > 0 and bars < 60 else raw_3m
                 day_quotes.append(
                     q.model_copy(
                         update={
@@ -1406,6 +1501,9 @@ class PaperTradingLab:
             recs = self.orchestrator.scorer.score_universe(day_quotes, overview, ps)
             rec_map = {r.symbol: r for r in recs}
 
+            if idx > 0:
+                self._accrue_dividends(session, quote_map, usd_cad, 1.0 / 252.0)
+
             for ag in session.paper_agents:
                 ag.trades_today = 0
                 self._recalc_agent_equity(ag, day_prices, usd_cad)
@@ -1428,19 +1526,19 @@ class PaperTradingLab:
                     pos_weight_pct = ((held_val / ag.total_value) * 100.0) if ag.total_value > 0 else 0.0
 
                     stop_hit = pnl_pct <= -max(6.0, ag.max_drawdown_pct * 0.8)
-                    crash_hit = desk.crash_guard_enabled and sig.crash_risk_score >= desk.crash_liquidation_threshold and pos.symbol != "CASH.TO"
+                    crash_hit = desk.crash_guard_enabled and sig.crash_risk_score >= desk.crash_liquidation_threshold and pos.symbol not in SAFE_CASH_SYMBOLS
                     flash_crash_hit = (
                         desk.early_exit_exceptions_enabled
                         and day_q is not None
                         and day_chg_pct <= desk.early_flash_crash_1d_pct
                         and pnl_pct <= -3.0
-                        and pos.symbol != "CASH.TO"
+                        and pos.symbol not in SAFE_CASH_SYMBOLS
                     )
                     peak_drop_hit = (
                         desk.early_exit_exceptions_enabled
                         and pos.peak_price >= pos.avg_cost * 1.12
                         and pos.market_price <= pos.peak_price * (1.0 - desk.early_peak_drop_protect_pct / 100.0)
-                        and pos.symbol != "CASH.TO"
+                        and pos.symbol not in SAFE_CASH_SYMBOLS
                     )
                     can_surge_retrim = self.fm_engine._can_partial_retrim(
                         pos, sim_dt, desk.early_surge_retrim_step_pct
@@ -1449,7 +1547,7 @@ class PaperTradingLab:
                         desk.early_exit_exceptions_enabled
                         and can_surge_retrim
                         and pnl_pct >= desk.early_surge_take_profit_pct
-                        and pos.symbol != "CASH.TO"
+                        and pos.symbol not in SAFE_CASH_SYMBOLS
                         and (pos.quantity >= 2.0 or pnl_pct >= desk.early_surge_take_profit_pct + 10.0)
                     )
                     conc_trim_hit = (
@@ -1457,7 +1555,7 @@ class PaperTradingLab:
                         and can_surge_retrim
                         and pos_weight_pct >= desk.early_concentration_trim_pct
                         and pnl_pct >= 15.0
-                        and pos.symbol != "CASH.TO"
+                        and pos.symbol not in SAFE_CASH_SYMBOLS
                     )
                     trail_hit = (
                         sig.phase == MarketCyclePhase.BREAKOUT
@@ -1539,7 +1637,7 @@ class PaperTradingLab:
                 for r in recs:
                     if r.asset_type not in ag.allowed_asset_types or r.currency not in ag.allowed_currencies:
                         continue
-                    if freeze and r.symbol != "CASH.TO":
+                    if freeze and r.symbol not in SAFE_CASH_SYMBOLS:
                         continue
                     adj = self.fm_engine._personality_adjusted_score(ag, r)
                     if adj >= ag.min_recommendation_score:
@@ -1552,7 +1650,16 @@ class PaperTradingLab:
                 if max_bud <= 50.0:
                     continue
                 for adj_s, r in candidates:
-                    eff_bud = max_bud * (0.5 if (overheat and r.symbol != "CASH.TO") else 1.0)
+                    vol_scale = (
+                        max(0.35, min(1.0, 18.0 / float(r_q.volatility_pct)))
+                        if (
+                            r.symbol not in SAFE_CASH_SYMBOLS
+                            and (r_q := quote_map.get(r.symbol)) is not None
+                            and r_q.volatility_pct > 18.0
+                        )
+                        else 1.0
+                    )
+                    eff_bud = max_bud * vol_scale * (0.5 if (overheat and r.symbol not in SAFE_CASH_SYMBOLS) else 1.0)
                     unit_cad = self.fm_engine._quote_price_in_currency(r.current_price, r.currency, Currency.CAD, usd_cad)
                     if unit_cad <= 0:
                         continue
@@ -1935,7 +2042,9 @@ class PaperTradingLab:
         _merge(mem.phase_stats, phase_pnls)
 
         for sym, st in mem.symbol_stats.items():
-            adj = max(-6.0, min(6.0, round(st["avg_pnl_pct"] * 0.25, 2)))
+            n_obs = max(0.0, float(st.get("count", 0.0)))
+            shrink = n_obs / (n_obs + 5.0)
+            adj = max(-3.0, min(3.0, round(st["avg_pnl_pct"] * 0.15 * shrink, 2)))
             mem.symbol_score_adjustments[sym] = adj
 
         new_lessons: list[str] = []
@@ -1977,10 +2086,25 @@ class PaperTradingLab:
         for i in range(1, len(session.equity_curve)):
             prev_e = max(session.equity_curve[i - 1].equity_cad, 1.0)
             rets.append((session.equity_curve[i].equity_cad - prev_e) / prev_e)
-        if len(rets) >= 2:
+        if len(rets) >= 3:
             mean_r = sum(rets) / len(rets)
             std_r = math.sqrt(sum((r - mean_r) ** 2 for r in rets) / (len(rets) - 1))
-            sharpe = round((mean_r / std_r) * math.sqrt(252.0 / 5.0), 2) if std_r > 1e-8 else 0.0
+            if session.mode == PaperTestModeType.HISTORICAL_REPLAY:
+                periods_per_year = 252.0
+            else:
+                elapsed_days = max(
+                    (utc_now().replace(tzinfo=None) - session.started_at.replace(tzinfo=None)).total_seconds()
+                    / 86400.0,
+                    1.0,
+                )
+                obs_per_day = max(0.25, len(rets) / elapsed_days)
+                periods_per_year = min(252.0 * 4.0, 252.0 * obs_per_day)
+            rf_period = 0.035 / periods_per_year
+            sharpe = (
+                round(((mean_r - rf_period) / std_r) * math.sqrt(periods_per_year), 2)
+                if std_r > 1e-8
+                else 0.0
+            )
         else:
             sharpe = 0.0
 

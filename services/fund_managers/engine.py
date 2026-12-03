@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 from services.api.orchestrator import InvestmentOrchestrator, ProposalError
 from services.recommender.model_sync import AIModelRegistry
 from shared.schemas import (
+    SAFE_CASH_SYMBOLS,
     AgentConsultationRecord,
     AgentExecutionPolicy,
     AgentPersonality,
@@ -893,11 +894,17 @@ class FundManagerEngine:
         agent.unrealized_pnl = round(unrealized_in_budget, 2)
         agent.total_value = total_val
         agent.peak_value = round(max(agent.peak_value, total_val, agent.allocated_budget), 2)
-        agent.return_pct = (
-            round(((total_val - agent.allocated_budget) / agent.allocated_budget) * 100.0, 2)
-            if agent.allocated_budget > 0
-            else 0.0
-        )
+        if agent.twr_base_value > 0.0:
+            agent.return_pct = round(
+                ((agent.twr_factor * (total_val / agent.twr_base_value)) - 1.0) * 100.0,
+                2,
+            )
+        else:
+            agent.return_pct = (
+                round(((total_val - agent.allocated_budget) / agent.allocated_budget) * 100.0, 2)
+                if agent.allocated_budget > 0
+                else 0.0
+            )
         agent.drawdown_pct = (
             round(max(0.0, (agent.peak_value - total_val) / agent.peak_value * 100.0), 2)
             if agent.peak_value > 0
@@ -1012,9 +1019,9 @@ class FundManagerEngine:
                 s += 7.0
             if rec.breakdown.technical >= 65.0 and rec.breakdown.risk_quality < 55.0:
                 s += 6.0
-            if rec.symbol == "CASH.TO":
+            if rec.symbol in SAFE_CASH_SYMBOLS:
                 s -= 15.0
-            elif rec.symbol in {"XEI.TO", "CBIL.TO", "ZAG.TO", "XBB.TO"}:
+            elif rec.symbol in {"XEI.TO", "ZAG.TO", "XBB.TO"}:
                 s -= 10.0
             elif rec.symbol == "ZEB.TO":
                 s -= 6.0
@@ -1040,7 +1047,7 @@ class FundManagerEngine:
             elif rec.symbol == "XEI.TO":
                 s -= 6.0
         elif p == AgentPersonality.DEFENSIVE_HEDGE:
-            if rec.symbol == "CASH.TO" or rec.breakdown.risk_quality >= 75.0:
+            if rec.symbol in SAFE_CASH_SYMBOLS or rec.breakdown.risk_quality >= 75.0:
                 s += 14.0
         elif p == AgentPersonality.CAD_TFSA_OPTIMIZER:
             if rec.currency == Currency.CAD:
@@ -1085,6 +1092,22 @@ class FundManagerEngine:
             confidence = 70.0
         reason = str(obj.get("reason", "")).strip()
         return {"decision": decision, "confidence": confidence, "reason": reason}
+
+    @staticmethod
+    def _smart_handover_liquidation_reason(
+        pos: AgentPosition,
+        current_price: float,
+        successor: FundManagerAgent,
+    ) -> str | None:
+        """Return liquidation reason during PM handover if stop-loss breached or outside successor mandate; else None."""
+        pnl_pct = ((current_price - pos.avg_cost) / pos.avg_cost * 100.0) if pos.avg_cost > 0 else 0.0
+        if pnl_pct <= -6.0:
+            return f"손절 기준 도달({pnl_pct:.1f}%)"
+        if pos.currency not in successor.allowed_currencies:
+            return f"후임 매니저 비허용 통화({pos.currency.value})"
+        if pos.asset_type not in successor.allowed_asset_types:
+            return f"후임 매니저 비허용 자산군({pos.asset_type.value})"
+        return None
 
     @staticmethod
     def _can_partial_retrim(pos: AgentPosition, ref_dt: datetime, step_pct: float) -> bool:
@@ -1137,7 +1160,7 @@ class FundManagerEngine:
             elif (
                 desk.crash_guard_enabled
                 and sig.crash_risk_score >= desk.crash_liquidation_threshold
-                and pos.symbol != "CASH.TO"
+                and pos.symbol not in SAFE_CASH_SYMBOLS
             ):
                 should_sell = True
                 is_emergency_stop_loss = True
@@ -1148,7 +1171,7 @@ class FundManagerEngine:
                 and pos_quote is not None
                 and pos_quote.change_pct_1d <= desk.early_flash_crash_1d_pct
                 and pnl_pct <= -3.0
-                and pos.symbol != "CASH.TO"
+                and pos.symbol not in SAFE_CASH_SYMBOLS
             ):
                 should_sell = True
                 is_emergency_stop_loss = True
@@ -1171,7 +1194,7 @@ class FundManagerEngine:
                 desk.early_exit_exceptions_enabled
                 and pos.peak_price >= pos.avg_cost * 1.12
                 and pos.market_price <= pos.peak_price * (1.0 - desk.early_peak_drop_protect_pct / 100.0)
-                and pos.symbol != "CASH.TO"
+                and pos.symbol not in SAFE_CASH_SYMBOLS
             ):
                 drop_pct = (1.0 - pos.market_price / max(pos.peak_price, 0.01)) * 100.0
                 should_sell = True
@@ -1182,7 +1205,7 @@ class FundManagerEngine:
                 desk.early_exit_exceptions_enabled
                 and can_surge_retrim
                 and pnl_pct >= desk.early_surge_take_profit_pct
-                and pos.symbol != "CASH.TO"
+                and pos.symbol not in SAFE_CASH_SYMBOLS
                 and (pos.quantity >= 2.0 or pnl_pct >= desk.early_surge_take_profit_pct + 10.0)
             ):
                 should_sell = True
@@ -1194,7 +1217,7 @@ class FundManagerEngine:
                 and can_surge_retrim
                 and pos_weight * 100.0 >= desk.early_concentration_trim_pct
                 and pnl_pct >= 15.0
-                and pos.symbol != "CASH.TO"
+                and pos.symbol not in SAFE_CASH_SYMBOLS
             ):
                 should_sell = True
                 is_holding_exception = True
@@ -1203,7 +1226,7 @@ class FundManagerEngine:
             elif (
                 desk.crash_guard_enabled
                 and sig.crash_risk_score >= desk.crash_buy_freeze_threshold
-                and pos.symbol != "CASH.TO"
+                and pos.symbol not in SAFE_CASH_SYMBOLS
                 and (
                     pos.asset_type == AssetType.STOCK
                     or (pos_quote is not None and pos_quote.volatility_pct >= 22.0)
@@ -1219,7 +1242,7 @@ class FundManagerEngine:
                     reason_tag = f"하락 경계(DEFENSIVE {sig.crash_risk_score:.0f}점) 고변동 비중 축소"
             elif (
                 sig.overheat_score >= desk.overheat_fomo_threshold
-                and pos.symbol != "CASH.TO"
+                and pos.symbol not in SAFE_CASH_SYMBOLS
                 and pos_weight > 0.30
                 and pnl_pct >= 12.0
             ):
@@ -1236,7 +1259,7 @@ class FundManagerEngine:
             elif overview.regime == MarketRegime.RISK_OFF and agent.personality in {
                 AgentPersonality.CONSERVATIVE,
                 AgentPersonality.DEFENSIVE_HEDGE,
-            } and pos.symbol != "CASH.TO":
+            } and pos.symbol not in SAFE_CASH_SYMBOLS:
                 should_sell = True
                 reason_tag = "RISK-OFF 국면 방어적 비중 축소"
             elif rec and rec.score < 42.0:
@@ -1303,7 +1326,7 @@ class FundManagerEngine:
                 continue
             if rec.currency not in agent.allowed_currencies:
                 continue
-            if crash_buy_freeze and rec.symbol != "CASH.TO":
+            if crash_buy_freeze and rec.symbol not in SAFE_CASH_SYMBOLS:
                 continue
             if (
                 desk.cra_anti_daytrading_enabled
@@ -1312,7 +1335,7 @@ class FundManagerEngine:
             ):
                 continue
             adj = self._personality_adjusted_score(agent, rec)
-            if is_breakout and rec.symbol != "CASH.TO":
+            if is_breakout and rec.symbol not in SAFE_CASH_SYMBOLS:
                 adj = round(min(100.0, adj + 3.0), 1)
             # Soft diversification penalty so PMs & teammates spread across multiple holdings
             if len(recs) > 1:
@@ -1346,16 +1369,28 @@ class FundManagerEngine:
             if unit_price_in_budget <= 0:
                 continue
 
+            cand_q = self.orchestrator.market_provider.get_quote(rec.symbol)
+            vol_pct = float(cand_q.volatility_pct) if cand_q else 18.0
+            vol_scale = (
+                max(0.35, min(1.0, 18.0 / vol_pct))
+                if (rec.symbol not in SAFE_CASH_SYMBOLS and vol_pct > 18.0)
+                else 1.0
+            )
+
             held_val = held_map_budget.get(rec.symbol, 0.0)
-            eff_budget = max_trade_budget * (0.5 if (overheat_fomo and rec.symbol != "CASH.TO") else 1.0)
+            eff_budget = (
+                max_trade_budget
+                * vol_scale
+                * (0.5 if (overheat_fomo and rec.symbol not in SAFE_CASH_SYMBOLS) else 1.0)
+            )
             if len(candidates) > 1 and agent.total_value > 0:
                 pm_cap_ratio = (
                     0.45
                     if (
-                        rec.symbol == "CASH.TO"
+                        rec.symbol in SAFE_CASH_SYMBOLS
                         and (crash_buy_freeze or overview.regime == MarketRegime.RISK_OFF)
                     )
-                    else 0.28
+                    else max(0.10, min(0.28, round(0.28 * vol_scale, 4)))
                 )
                 remaining_pm_room = max(0.0, agent.total_value * pm_cap_ratio - held_val)
                 if remaining_pm_room < unit_price_in_budget:
@@ -1491,10 +1526,10 @@ class FundManagerEngine:
                 )
         if desk.crash_guard_enabled and (
             overview.cycle_signal.crash_risk_score >= desk.crash_buy_freeze_threshold
-        ) and side == OrderSide.BUY and symbol != "CASH.TO":
+        ) and side == OrderSide.BUY and symbol not in SAFE_CASH_SYMBOLS:
             return (
                 ChiefDecision.REJECTED,
-                f"[대장 반려 - 폭락방어] 시장 사이클 {overview.cycle_signal.phase.value}(위험도 {overview.cycle_signal.crash_risk_score:.0f}점)로 회복 시까지 CASH.TO 외 신규 매수를 불허합니다.",
+                f"[대장 반려 - 폭락방어] 시장 사이클 {overview.cycle_signal.phase.value}(위험도 {overview.cycle_signal.crash_risk_score:.0f}점)로 회복 시까지 안전 현금성 ETF(CASH.TO·CBIL.TO) 외 신규 매수를 불허합니다.",
             )
         if agent.trades_today >= agent.max_daily_trades:
             return (
@@ -1515,10 +1550,10 @@ class FundManagerEngine:
                 )
 
         if chief.strictness == ChiefStrictness.STRICT and side == OrderSide.BUY:
-            if overview.regime == MarketRegime.RISK_OFF and symbol != "CASH.TO":
+            if overview.regime == MarketRegime.RISK_OFF and symbol not in SAFE_CASH_SYMBOLS:
                 return (
                     ChiefDecision.REJECTED,
-                    "[대장 반려 - STRICT] RISK-OFF 장세에서는 CASH.TO 외 신규 매수를 제한합니다.",
+                    "[대장 반려 - STRICT] RISK-OFF 장세에서는 안전 현금성 ETF(CASH.TO·CBIL.TO) 외 신규 매수를 제한합니다.",
                 )
             if rec and rec.score < 68.0:
                 return (
@@ -1885,6 +1920,38 @@ class FundManagerEngine:
         "TLT": {"CASH_SAFE": 0.65, "GLOBAL_BROAD": 0.35},
     }
 
+    def _infer_symbol_factors(self, symbol: str) -> dict[str, float]:
+        """Return explicit factor weights or dynamically infer sector/volatility factors for any ticker."""
+        sym = symbol.strip().upper()
+        if sym in self._FACTOR_MAP:
+            return self._FACTOR_MAP[sym]
+        if sym in SAFE_CASH_SYMBOLS:
+            return {"CASH_SAFE": 1.0}
+        q = self.orchestrator.market_provider.get_quote(sym)
+        if q is None:
+            return {"GLOBAL_BROAD": 1.0}
+        sec = (q.sector or "").lower()
+        if any(k in sec for k in ("bio", "health", "pharma", "med", "oncology")):
+            primary = "HEALTHCARE_BIOTECH"
+        elif any(k in sec for k in ("semi", "software", "cloud", "quantum", "cyber", "robotics", "infotech", "technology", " ai")) or sec == "ai":
+            primary = "US_MEGA_TECH"
+        elif any(k in sec for k in ("bank", "finan", "insur")):
+            primary = "CA_FINANCIALS" if q.currency == Currency.CAD else "FINANCIALS"
+        elif any(k in sec for k in ("energy", "oil", "gas", "uranium", "mining", "metal", "material")):
+            primary = "CA_ENERGY_DIV"
+        elif any(k in sec for k in ("gold", "silver", "precious")):
+            primary = "GOLD_COMMODITY"
+        elif any(k in sec for k in ("bond", "fixed", "treasury", "cash", "income")):
+            primary = "CASH_SAFE"
+        elif any(k in sec for k in ("reit", "real estate", "util", "telecom", "consumer")):
+            primary = "DEFENSIVE_EQUITY"
+        else:
+            primary = "GLOBAL_BROAD"
+
+        if q.volatility_pct >= 35.0 or q.beta >= 1.5:
+            return {primary: 0.50, "HIGH_BETA_SPECULATIVE": 0.50}
+        return {primary: 1.0}
+
     def compute_overlap_xray(
         self, usd_cad_rate: float, agents: list[FundManagerAgent] | None = None
     ) -> dict[str, Any]:
@@ -1900,7 +1967,7 @@ class FundManagerEngine:
                 val_cad = self._quote_price_in_currency(
                     pos.market_value, pos.currency, Currency.CAD, usd_cad_rate
                 )
-                weights = self._FACTOR_MAP.get(pos.symbol, {"GLOBAL_BROAD": 1.0})
+                weights = self._infer_symbol_factors(pos.symbol)
                 for factor, ratio in weights.items():
                     factor_cad[factor] = factor_cad.get(factor, 0.0) + val_cad * ratio
 
@@ -1943,13 +2010,15 @@ class FundManagerEngine:
             ),
             2,
         )
-        donor.cash_balance = round(donor.cash_balance - move_in_donor_cur, 2)
-        donor.allocated_budget = round(max(100.0, donor.allocated_budget - move_in_donor_cur), 2)
-        self.mark_to_market(donor, usd_cad)
-
-        winner.cash_balance = round(winner.cash_balance + move_in_winner_cur, 2)
-        winner.allocated_budget = round(winner.allocated_budget + move_in_winner_cur, 2)
-        self.mark_to_market(winner, usd_cad)
+        # Crystallize TWR return before external cash flow so reallocation does not distort PM return_pct
+        for ag_flow, delta in ((donor, -move_in_donor_cur), (winner, move_in_winner_cur)):
+            base_v = ag_flow.twr_base_value if ag_flow.twr_base_value > 0.0 else ag_flow.allocated_budget
+            if base_v > 0.0:
+                ag_flow.twr_factor = round(ag_flow.twr_factor * (max(ag_flow.total_value, 0.01) / base_v), 6)
+            ag_flow.cash_balance = round(max(0.0, ag_flow.cash_balance + delta), 2)
+            ag_flow.allocated_budget = round(max(100.0, ag_flow.allocated_budget + delta), 2)
+            ag_flow.twr_base_value = round(max(1.0, ag_flow.total_value + delta), 2)
+            self.mark_to_market(ag_flow, usd_cad)
 
         self.repo.save_agent(donor)
         self.repo.save_agent(winner)
@@ -1998,7 +2067,7 @@ class FundManagerEngine:
             if (
                 desk.crash_guard_enabled
                 and overview.cycle_signal.phase == MarketCyclePhase.CRASH
-                and symbol != "CASH.TO"
+                and symbol not in SAFE_CASH_SYMBOLS
             ):
                 verdict = DeskVerdict.VETO if role.veto_power else DeskVerdict.WARN
                 return (
@@ -2031,7 +2100,7 @@ class FundManagerEngine:
             factor_exposure = firm_metrics.get("factor_exposure_pct")
             if factor_exposure is None:
                 factor_exposure = self.compute_overlap_xray(usd_cad_rate)["factor_exposure_pct"]
-            sym_factors = self._FACTOR_MAP.get(symbol, {"GLOBAL_BROAD": 1.0})
+            sym_factors = self._infer_symbol_factors(symbol)
             for factor, ratio in sym_factors.items():
                 if factor == "CASH_SAFE":
                     continue
@@ -2687,6 +2756,8 @@ class FundManagerEngine:
             fired_slots.append(
                 {
                     "allocated_budget": max(100.0, float(ag.total_value or ag.allocated_budget)),
+                    "cash_balance": float(ag.cash_balance),
+                    "positions": [p.model_copy(deep=True) for p in ag.positions if p.quantity > 0],
                     "budget_currency": ag.budget_currency,
                     "team_id": ag.team_id,
                     "team_name": ag.team_name,
@@ -2739,21 +2810,58 @@ class FundManagerEngine:
                     continue
                 new_ag = self._build_agent_from_preset(chosen)
                 budget = round(float(slot["allocated_budget"]), 2)
-                new_ag.allocated_budget = budget
-                new_ag.cash_balance = budget
-                new_ag.total_value = budget
-                new_ag.peak_value = budget
                 new_ag.budget_currency = slot["budget_currency"]
                 new_ag.team_id = str(slot["team_id"] or "")
                 new_ag.team_name = str(slot["team_name"] or "")
                 if slot["ai_provider"] and slot["ai_provider"] != "deterministic":
                     new_ag.ai_provider = str(slot["ai_provider"])
                     new_ag.ai_model = str(slot["ai_model"] or new_ag.ai_model)
+
+                kept_positions: list[AgentPosition] = []
+                handed_over_symbols: list[str] = []
+                liquidated_symbols: list[str] = []
+                cash_from_liq = 0.0
+                for pos in slot.get("positions") or []:
+                    q = self.orchestrator.market_provider.get_quote(pos.symbol)
+                    px = float(q.price if q else (pos.market_price or pos.avg_cost))
+                    liq_reason = self._smart_handover_liquidation_reason(pos, px, new_ag)
+                    if liq_reason:
+                        pos_val_budget = self._quote_price_in_currency(
+                            pos.quantity * px, pos.currency, new_ag.budget_currency, usd_cad
+                        )
+                        cash_from_liq += pos_val_budget
+                        liquidated_symbols.append(pos.symbol)
+                    else:
+                        kept_pos = pos.model_copy(deep=True)
+                        kept_pos.market_price = px
+                        kept_pos.market_value = round(kept_pos.quantity * px, 2)
+                        kept_positions.append(kept_pos)
+                        handed_over_symbols.append(pos.symbol)
+
+                new_ag.positions = kept_positions
+                new_ag.cash_balance = round(max(0.0, float(slot["cash_balance"]) + cash_from_liq), 2)
+                if kept_positions or cash_from_liq > 0:
+                    self.mark_to_market(new_ag, usd_cad)
+                    transfer_budget = round(max(100.0, float(new_ag.total_value or budget)), 2)
+                else:
+                    new_ag.cash_balance = budget
+                    new_ag.total_value = budget
+                    transfer_budget = budget
+                new_ag.allocated_budget = transfer_budget
+                new_ag.peak_value = transfer_budget
+                new_ag.return_pct = 0.0
+                new_ag.drawdown_pct = 0.0
+
                 saved = self.repo.save_agent(new_ag)
                 existing_names.add(saved.name)
+                handover_note = (
+                    f", 현물 인계: {', '.join(handed_over_symbols)}" if handed_over_symbols else ""
+                ) + (
+                    f", 선별 정리: {', '.join(liquidated_symbols)}" if liquidated_symbols else ""
+                )
                 hire_reason = (
                     f"부진 해고된 '{slot['replaced_name']}' 빈자리에 신규/적합 프리셋 '{saved.name}' 자동 채용 "
-                    f"(이월 예산 ${budget:,.2f} {saved.budget_currency.value})"
+                    f"(이월 평가금 ${transfer_budget:,.2f} {saved.budget_currency.value}{handover_note})"
                 )
                 self.repo.save_supervision_event(
                     ChiefSupervisionEvent(
@@ -2769,7 +2877,15 @@ class FundManagerEngine:
                         summary=f"대장 CIO 후임 자동 채용: {hire_reason}",
                     )
                 )
-                hired_agents.append({"agent_id": saved.agent_id, "name": saved.name, "preset_id": chosen["preset_id"]})
+                hired_agents.append(
+                    {
+                        "agent_id": saved.agent_id,
+                        "name": saved.name,
+                        "preset_id": chosen["preset_id"],
+                        "handed_over_symbols": handed_over_symbols,
+                        "liquidated_symbols": liquidated_symbols,
+                    }
+                )
 
         chief.last_talent_review_at = now
         self.repo.save_chief_config(chief)

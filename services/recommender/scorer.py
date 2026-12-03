@@ -13,6 +13,7 @@ from shared.schemas import (
     RecommendationAction,
     ScoreBreakdown,
     Sentiment,
+    us_dividend_withholding_ratio,
     utc_now,
 )
 from services.market_data.provider import CAD_CDR_ALTERNATIVES
@@ -60,7 +61,7 @@ class RecommendationEngine:
         range_pts = 15.0 if 0.50 <= pos_52w <= 0.92 else 8.0
         technical = _clamp(momentum_pts + range_pts)
 
-        # 2. Fundamental & Cost (25%): low MER, reasonable P/E, dividend support
+        # 2. Fundamental & Cost (25%): low MER, sector-relative P/E (with unprofitable stock penalty), dividend support
         fundamental = 62.0
         if quote.mer_pct is not None:
             if quote.mer_pct <= 0.15:
@@ -69,15 +70,31 @@ class RecommendationEngine:
                 fundamental += 12.0
             else:
                 fundamental += 4.0
+
+        sec_l = (quote.sector or "").lower()
+        if any(k in sec_l for k in ("health", "bio", "pharma", "med")):
+            sector_pe_ref = 26.0
+        elif any(k in sec_l for k in ("semi", "software", "cloud", "quantum", "cyber", "technology", "tech", " ai")) or sec_l == "ai":
+            sector_pe_ref = 32.0
+        elif any(k in sec_l for k in ("bank", "fin", "energy", "oil", "util", "reit", "real estate", "telecom")):
+            sector_pe_ref = 16.0
+        else:
+            sector_pe_ref = 22.0
+
         if quote.pe_ratio is not None:
-            if quote.pe_ratio <= 18.0:
+            pe_rel = quote.pe_ratio / sector_pe_ref
+            if pe_rel <= 0.85:
                 fundamental += 14.0
-            elif quote.pe_ratio <= 30.0:
+            elif pe_rel <= 1.35:
                 fundamental += 9.0
-            elif quote.pe_ratio <= 50.0:
+            elif pe_rel <= 2.20:
                 fundamental += 2.0
             else:
-                fundamental -= 8.0
+                fundamental -= 6.0
+        elif quote.asset_type == AssetType.STOCK:
+            # Unprofitable / missing-earnings individual stocks receive penalty instead of neutral 0
+            fundamental -= 6.0
+
         if quote.dividend_yield_pct >= 3.0:
             fundamental += 8.0
         elif quote.dividend_yield_pct >= 1.0:
@@ -106,16 +123,16 @@ class RecommendationEngine:
         if not quote.wealthsimple_tradable:
             tfsa_efficiency = min(tfsa_efficiency, 15.0)
         fx_fee_pct = 0.0
-        us_withholding = False
+        us_wh_ratio = us_dividend_withholding_ratio(quote.symbol, quote.currency)
+        us_withholding = us_wh_ratio > 0.0 and quote.dividend_yield_pct > 0.0
         if quote.currency == Currency.USD:
-            us_withholding = quote.dividend_yield_pct > 0.0
             if not portfolio_settings.ws_has_usd_account:
                 fx_fee_pct = portfolio_settings.ws_fx_fee_pct
                 tfsa_efficiency -= 18.0
-            if quote.dividend_yield_pct > 1.0:
-                tfsa_efficiency -= 10.0
         elif quote.asset_type in {AssetType.ETF, AssetType.STOCK}:
             tfsa_efficiency += 8.0
+        if us_wh_ratio > 0.0 and quote.dividend_yield_pct > 1.0:
+            tfsa_efficiency -= round(10.0 * us_wh_ratio, 1)
         tfsa_efficiency = _clamp(tfsa_efficiency)
 
         # 5. Risk Quality (15%): volatility & beta adjusted by user risk profile

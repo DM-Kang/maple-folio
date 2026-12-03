@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from shared.schemas import (
+    SAFE_CASH_SYMBOLS,
     AssetQuote,
     MarketCyclePhase,
     MarketIndex,
@@ -50,16 +51,29 @@ def evaluate_market_cycle(
     bear_ratio = (bear_count / len(news)) if news else 0.0
     bull_ratio = (bull_count / len(news)) if news else 0.0
 
-    risky_quotes = [q for q in (quotes or []) if q.symbol != "CASH.TO"]
+    risky_quotes = [q for q in (quotes or []) if q.symbol not in SAFE_CASH_SYMBOLS]
     avg_drawdown_from_high = 0.0
     near_high_ratio = 0.0
     hot_3m_ratio = 0.0
+    trend_3m_ret = 0.0
+    trend_dd_from_high = 0.0
     if risky_quotes:
         drawdowns = [
             max(0.0, (q.week52_high - q.price) / max(q.week52_high, 0.01) * 100.0)
             for q in risky_quotes
         ]
         avg_drawdown_from_high = sum(drawdowns) / len(drawdowns)
+        broad_refs = [
+            q
+            for q in risky_quotes
+            if q.symbol in {"XEQT.TO", "VEQT.TO", "VFV.TO", "VOO", "VTI", "SPY", "QQQM", "XIC.TO", "XIU.TO"}
+        ]
+        trend_quotes = broad_refs or risky_quotes
+        trend_3m_ret = sum(q.change_pct_3m for q in trend_quotes) / len(trend_quotes)
+        trend_dd_from_high = (
+            sum(max(0.0, (q.week52_high - q.price) / max(q.week52_high, 0.01) * 100.0) for q in trend_quotes)
+            / len(trend_quotes)
+        )
         near_high_ratio = sum(
             1
             for q in risky_quotes
@@ -143,6 +157,13 @@ def evaluate_market_cycle(
         surge_score += 20.0
     elif bull_ratio >= 0.30:
         surge_score += 10.0
+
+    # Guard against Dead Cat Bounce: cap BREAKOUT surge_score when broad market medium-term trend is weak
+    if risky_quotes and (trend_3m_ret <= -8.0 or trend_dd_from_high >= 12.0):
+        surge_score = min(surge_score, 55.0)
+        signals.append(
+            f"중기 추세 약세(시장 3M 평균 {trend_3m_ret:+.1f}%, 고점 대비 -{trend_dd_from_high:.1f}%)로 단기 반등 돌파 제한"
+        )
 
     # 3. Overheat / FOMO Score (0..100)
     overheat_score = 0.0

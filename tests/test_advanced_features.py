@@ -178,6 +178,150 @@ class AdvancedFeaturesTests(unittest.TestCase):
         self.assertEqual(clear.status_code, 200)
         self.assertFalse(clear.json()["pin_enabled"])
 
+    def test_financial_realism_rebalance_twr_xray_and_simulation_upgrades(self) -> None:
+        from shared.schemas import (
+            AgentPersonality,
+            AgentPosition,
+            AssetQuote,
+            AssetType,
+            Currency,
+            FundManagerAgent,
+            Position,
+            TargetAllocationItem,
+            TFSAAccountSnapshot,
+        )
+
+        # 1. Rebalance planner emits 0%-target SELL before BUY & computes cash shortfall / sell proceeds
+        planner = TFSAPlannerService()
+        snap = TFSAAccountSnapshot(
+            cash_cad=100.0,
+            total_equity_cad=2100.0,
+            positions=[
+                Position(
+                    symbol="ZEB.TO",
+                    name="BMO Equal Weight Banks",
+                    asset_type=AssetType.ETF,
+                    currency=Currency.CAD,
+                    quantity=20.0,
+                    avg_cost=50.0,
+                    market_price=50.0,
+                    market_value_cad=1000.0,
+                ),
+                Position(
+                    symbol="XEQT.TO",
+                    name="iShares Core Equity",
+                    asset_type=AssetType.ETF,
+                    currency=Currency.CAD,
+                    quantity=20.0,
+                    avg_cost=50.0,
+                    market_price=50.0,
+                    market_value_cad=1000.0,
+                ),
+            ],
+        )
+        umap = {
+            "XEQT.TO": AssetQuote(
+                symbol="XEQT.TO", name="iShares Core Equity", exchange="TSX",
+                asset_type=AssetType.ETF, currency=Currency.CAD, sector="Global Equity",
+                price=50.0, week52_low=40.0, week52_high=55.0, dividend_yield_pct=1.8,
+            ),
+            "ZEB.TO": AssetQuote(
+                symbol="ZEB.TO", name="BMO Banks", exchange="TSX",
+                asset_type=AssetType.ETF, currency=Currency.CAD, sector="Canadian Financials",
+                price=50.0, week52_low=40.0, week52_high=55.0, dividend_yield_pct=4.5,
+            ),
+            "VFV.TO": AssetQuote(
+                symbol="VFV.TO", name="Vanguard S&P 500", exchange="TSX",
+                asset_type=AssetType.ETF, currency=Currency.CAD, sector="US Equity",
+                price=100.0, week52_low=80.0, week52_high=110.0, dividend_yield_pct=1.5,
+            ),
+        }
+        reb = planner.compute_rebalance_plan(
+            snap,
+            targets=[TargetAllocationItem(symbol="XEQT.TO", target_weight_pct=100.0)],
+            universe_map=umap,
+        )
+        self.assertEqual(reb["actions"][0]["side"], "SELL")
+        self.assertEqual(reb["actions"][0]["symbol"], "ZEB.TO")
+        self.assertEqual(reb["sell_proceeds_cad"], 1000.0)
+
+        # Dividend projection applies 15% Level-1 withholding to CAD-listed US ETF (VFV.TO)
+        snap_vfv = TFSAAccountSnapshot(
+            total_equity_cad=10000.0,
+            positions=[
+                Position(
+                    symbol="VFV.TO", name="Vanguard S&P 500", asset_type=AssetType.ETF,
+                    currency=Currency.CAD, quantity=100.0, avg_cost=100.0, market_price=100.0,
+                    market_value_cad=10000.0,
+                )
+            ],
+        )
+        div_res = planner.compute_dividend_projection(snap_vfv, umap)
+        self.assertEqual(div_res["gross_annual_cad"], 150.0)
+        self.assertEqual(div_res["us_withholding_tax_cad"], 22.5)
+        self.assertEqual(div_res["net_annual_cad"], 127.5)
+
+        # 2. TWR preservation on capital reallocation & dynamic sector/beta X-Ray classification
+        orch = InvestmentOrchestrator(repo=self.repo, settings=self.settings)
+        fm = FundManagerEngine(repo=self.repo, orchestrator=orch)
+        for existing_ag in self.repo.list_agents():
+            self.repo.delete_agent(existing_ag.agent_id)
+        ag_win = FundManagerAgent(
+            name="TWR 승자 PM",
+            personality=AgentPersonality.BALANCED,
+            allocated_budget=3000.0,
+            cash_balance=3240.0,
+            total_value=3240.0,
+            peak_value=3240.0,
+            return_pct=8.0,
+        )
+        ag_lag = FundManagerAgent(
+            name="TWR 부진 PM",
+            personality=AgentPersonality.CONSERVATIVE,
+            allocated_budget=3000.0,
+            cash_balance=2700.0,
+            total_value=2700.0,
+            peak_value=3000.0,
+            return_pct=-10.0,
+        )
+        self.repo.save_agent(ag_win)
+        self.repo.save_agent(ag_lag)
+        fm.reallocate_capital()
+        win_after = self.repo.get_agent(ag_win.agent_id)
+        lag_after = self.repo.get_agent(ag_lag.agent_id)
+        assert win_after is not None and lag_after is not None
+        self.assertEqual(win_after.return_pct, 8.0)
+        self.assertEqual(lag_after.return_pct, -10.0)
+
+        # Dynamic X-Ray classifies unlisted high-vol Biotech stock into HEALTHCARE_BIOTECH + HIGH_BETA_SPECULATIVE
+        from unittest.mock import patch
+        smmt_q = AssetQuote(
+            symbol="SMMT",
+            name="Summit Therapeutics",
+            exchange="NASDAQ",
+            asset_type=AssetType.STOCK,
+            currency=Currency.USD,
+            sector="Healthcare Biotech",
+            price=22.0,
+            week52_low=12.0,
+            week52_high=28.0,
+            volatility_pct=55.0,
+            beta=1.9,
+        )
+        with patch.object(orch.market_provider, "get_quote", return_value=smmt_q):
+            factors_smmt = fm._infer_symbol_factors("SMMT")
+        self.assertIn("HEALTHCARE_BIOTECH", factors_smmt)
+        self.assertIn("HIGH_BETA_SPECULATIVE", factors_smmt)
+
+        # 3. Monte Carlo defaults to 1000 paths with GBM + fat-tail distribution & backtest works cleanly
+        from services.analytics.engine import PortfolioAnalyticsEngine
+        analytics = PortfolioAnalyticsEngine(repo=self.repo, market_provider=orch.market_provider)
+        mc = analytics.run_monte_carlo({"XEQT.TO": 100.0}, initial_capital_cad=10000.0)
+        self.assertEqual(mc["paths"], 1000)
+        self.assertGreater(mc["p90_cad"], mc["p10_cad"])
+        bt = analytics.run_backtest({"XEQT.TO": 60.0, "VFV.TO": 40.0}, initial_capital_cad=10000.0)
+        self.assertIn("total_return_pct", bt)
+
 
 if __name__ == "__main__":
     unittest.main()

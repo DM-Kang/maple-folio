@@ -14,6 +14,7 @@ from services.market_data.cycle import evaluate_market_cycle
 from services.market_data.provider import MarketDataProvider
 from shared.config import Settings
 from shared.schemas import (
+    SAFE_CASH_SYMBOLS,
     AgentPersonality,
     AgentPosition,
     AssetType,
@@ -148,11 +149,11 @@ class MarketCycleEngineTests(unittest.TestCase):
             self.assertEqual(prop["quantity"], 15.0)  # 75% defensive liquidation
             self.assertTrue(prop["is_emergency_stop_loss"])
 
-            # Verify risky BUY is frozen to CASH.TO only when no positions are held
+            # Verify risky BUY is frozen to SAFE_CASH_SYMBOLS only when no positions are held
             agent.positions = []
             buy_only_prop = fm.decide_for_agent(agent, crash_overview, recs, 1.395)
             if buy_only_prop is not None:
-                self.assertEqual(buy_only_prop["symbol"], "CASH.TO")
+                self.assertIn(buy_only_prop["symbol"], SAFE_CASH_SYMBOLS)
 
             # Direct CIO & Risk Manager check blocks XEQT.TO BUY in CRASH
             cio_dec, _ = fm.chief_consult(
@@ -271,6 +272,35 @@ class MarketCycleEngineTests(unittest.TestCase):
                 cycle_signal=overheat_sig,
             )
             self.assertIn("MARKET_OVERHEAT_FOMO_WARN", {i.code for i in g_res.issues})
+
+    def test_dead_cat_bounce_downtrend_caps_breakout_surge_score(self) -> None:
+        provider = MarketDataProvider(settings=Settings(MAPLE_LIVE_MARKET_DATA=False))
+        # Short-term 1-day bounce even when broad benchmarks remain -15% over 3 months & off highs
+        bear_quotes = [
+            q.model_copy(
+                update={
+                    "price": round(q.week52_high * 0.80, 2),
+                    "change_pct_3m": -15.0,
+                    "change_pct_1d": 1.8,
+                }
+            )
+            for q in provider.list_universe()
+        ]
+        bounce_indices = [
+            MarketIndex(symbol="^GSPTSE", name="TSX", value=23000.0, change_pct=1.4, currency="CAD"),
+            MarketIndex(symbol="^GSPC", name="S&P 500", value=5500.0, change_pct=1.6, currency="USD"),
+            MarketIndex(symbol="^VIX", name="VIX", value=17.0, change_pct=-4.0, currency="PTS"),
+        ]
+        bo_sectors = [
+            SectorTrend(sector="AI", change_pct=1.5, sentiment=Sentiment.BULLISH, driver="Bounce"),
+            SectorTrend(sector="Banks", change_pct=1.1, sentiment=Sentiment.BULLISH, driver="Bounce"),
+        ]
+        bo_news = [
+            NewsItem(title="Oversold bounce", source="Test", sentiment=Sentiment.BULLISH, summary="Rebound"),
+        ]
+        sig = evaluate_market_cycle(bounce_indices, bo_sectors, bo_news, bear_quotes)
+        self.assertLessEqual(sig.surge_score, 55.0)
+        self.assertNotEqual(sig.phase, MarketCyclePhase.BREAKOUT)
 
 
 if __name__ == "__main__":

@@ -707,6 +707,149 @@ class PaperTestLabTests(unittest.TestCase):
             self.assertFalse(capped["stepped"])
             self.assertEqual(capped["reason"], "interval_not_elapsed")
 
+    def test_paper_smart_handover_preserves_healthy_positions_and_liquidates_losers(self) -> None:
+        from datetime import timedelta
+        from services.api.orchestrator import InvestmentOrchestrator
+        from services.fund_managers.engine import FundManagerEngine
+        from services.fund_managers.paper_lab import PaperTradingLab
+        from shared.schemas import AgentPosition, AgentStatus, AssetType, Currency, utc_now
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            cfg = Settings(MAPLE_HOME=home, MAPLE_DRY_RUN=True, MAPLE_LIVE_MARKET_DATA=False)
+            repo = InvestmentRepository(db_path=home / "paper_handover.db", settings=cfg)
+            orch = InvestmentOrchestrator(repo=repo, settings=cfg)
+            fm_engine = FundManagerEngine(repo=repo, orchestrator=orch)
+            lab = PaperTradingLab(repo=repo, orchestrator=orch, fm_engine=fm_engine)
+
+            sess = lab.start_session(name="현물 인계 테스트", initial_capital_cad=10000.0, team_preset_id="capital_shield")
+            loser = sess.paper_agents[0]
+            orig_name = loser.name
+            orig_acq = utc_now() - timedelta(days=5)
+            loser.status = AgentStatus.SUSPENDED_BY_CHIEF
+            loser.cash_balance = 400.0
+            loser.positions = [
+                # Healthy CAD ETF (+2%): should be handed over in-kind
+                AgentPosition(
+                    symbol="CASH.TO",
+                    name="Horizons High Interest Savings ETF",
+                    asset_type=AssetType.ETF,
+                    currency=Currency.CAD,
+                    quantity=20.0,
+                    avg_cost=49.0,
+                    market_price=50.0,
+                    market_value=1000.0,
+                    acquired_at=orig_acq,
+                ),
+                # Deep loser (-10% <= -6% stop): should be liquidated into cash
+                AgentPosition(
+                    symbol="XEQT.TO",
+                    name="iShares Core Equity ETF Portfolio",
+                    asset_type=AssetType.ETF,
+                    currency=Currency.CAD,
+                    quantity=10.0,
+                    avg_cost=38.0,
+                    market_price=34.25,
+                    market_value=342.5,
+                    acquired_at=orig_acq,
+                ),
+            ]
+            loser.total_value = 1742.5
+            loser.return_pct = -45.0
+            lab._save_active_session(sess)
+
+            rep = lab.run_paper_talent_review()
+            self.assertTrue(rep["ran"])
+            self.assertEqual(rep["replaced_count"], 1)
+            info = rep["replacements"][0]
+            self.assertEqual(info["fired_agent"], orig_name)
+            self.assertEqual(info["handed_over_symbols"], ["CASH.TO"])
+            self.assertEqual(info["liquidated_symbols"], ["XEQT.TO"])
+
+            updated = lab.get_active_session(sess.session_id)
+            assert updated is not None
+            successor = updated.paper_agents[0]
+            self.assertNotEqual(successor.name, orig_name)
+            self.assertEqual([p.symbol for p in successor.positions], ["CASH.TO"])
+            self.assertEqual(successor.positions[0].acquired_at.date(), orig_acq.date())
+            self.assertGreater(successor.cash_balance, 700.0)
+            self.assertEqual(successor.return_pct, 0.0)
+
+    def test_paper_fx_slippage_fees_dividend_accrual_and_sharpe_rf(self) -> None:
+        from datetime import timedelta
+        from services.api.orchestrator import InvestmentOrchestrator
+        from services.fund_managers.engine import FundManagerEngine
+        from services.fund_managers.paper_lab import PaperTradingLab
+        from shared.schemas import AssetType, Currency, OrderSide, PaperEquityPoint, PaperTestModeType, utc_now
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            cfg = Settings(MAPLE_HOME=home, MAPLE_DRY_RUN=True, MAPLE_LIVE_MARKET_DATA=False)
+            repo = InvestmentRepository(db_path=home / "paper_fees.db", settings=cfg)
+            orch = InvestmentOrchestrator(repo=repo, settings=cfg)
+            fm_engine = FundManagerEngine(repo=repo, orchestrator=orch)
+            lab = PaperTradingLab(repo=repo, orchestrator=orch, fm_engine=fm_engine)
+
+            sess = lab.start_session(name="수수료 배당 검증", initial_capital_cad=10000.0, team_preset_id="capital_shield")
+            ag = sess.paper_agents[0]
+            cash_before = ag.cash_balance
+
+            # Execute virtual USD stock BUY -> charges 1.5% FX fee + stock slippage
+            rec_trade = lab._execute_virtual_trade(
+                session=sess,
+                agent=ag,
+                symbol="NVDA",
+                name="NVIDIA Corp",
+                asset_type=AssetType.STOCK,
+                currency=Currency.USD,
+                side=OrderSide.BUY,
+                qty=5.0,
+                price=140.0,
+                usd_cad_rate=1.40,
+                market_phase="NEUTRAL",
+                rationale="Fee test",
+                sim_dt=utc_now() - timedelta(days=5),
+                sim_label="C1",
+            )
+            self.assertGreater(rec_trade.fx_fee_cad, 10.0)
+            self.assertGreater(rec_trade.slippage_cad, 0.0)
+            self.assertGreater(sess.total_fees_cad, rec_trade.fx_fee_cad)
+            self.assertLess(ag.cash_balance, cash_before - 980.0)
+
+            # Accrue dividends on held XEI.TO / NVDA -> adds net dividend to cash & session.total_dividends_cad
+            quotes = {q.symbol: q for q in orch.market_provider.list_universe()}
+            lab._execute_virtual_trade(
+                session=sess,
+                agent=ag,
+                symbol="XEI.TO",
+                name="iShares S&P/TSX Composite High Dividend",
+                asset_type=AssetType.ETF,
+                currency=Currency.CAD,
+                side=OrderSide.BUY,
+                qty=50.0,
+                price=40.0,
+                usd_cad_rate=1.40,
+                market_phase="NEUTRAL",
+                rationale="Div test",
+                sim_dt=utc_now() - timedelta(days=5),
+                sim_label="C1",
+            )
+            div_cad = lab._accrue_dividends(sess, quotes, 1.40, elapsed_years=0.25)
+            self.assertGreater(div_cad, 0.0)
+            self.assertGreater(sess.total_dividends_cad, 0.0)
+
+            # Sharpe deduction of Rf (~3.5%): flat zero-excess steps yield negative Sharpe
+            sess.mode = PaperTestModeType.HISTORICAL_REPLAY
+            sess.equity_curve = [
+                PaperEquityPoint(label="D1", equity_cad=10000.0, benchmark_cad=10000.0),
+                PaperEquityPoint(label="D2", equity_cad=10001.0, benchmark_cad=10000.0),
+                PaperEquityPoint(label="D3", equity_cad=10000.0, benchmark_cad=10000.0),
+                PaperEquityPoint(label="D4", equity_cad=10001.0, benchmark_cad=10000.0),
+                PaperEquityPoint(label="D5", equity_cad=10000.0, benchmark_cad=10000.0),
+            ]
+            rep = lab._build_report(sess, [])
+            self.assertLess(rep.sharpe_ratio, 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

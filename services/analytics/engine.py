@@ -7,7 +7,7 @@ import random
 from typing import Any
 
 from services.market_data.provider import MarketDataProvider
-from shared.schemas import TFSAAccountSnapshot
+from shared.schemas import Currency, TFSAAccountSnapshot
 from shared.storage import InvestmentRepository
 
 
@@ -22,13 +22,36 @@ class PortfolioAnalyticsEngine:
         self.repo = repo
         self.market_provider = market_provider
 
+    @staticmethod
+    def _align_series_to_dates(dates: list[str], series: list[tuple[str, float]]) -> list[float]:
+        """Align a (date, close) series onto a target date grid using forward/back fill for holiday mismatches."""
+        if not dates:
+            return []
+        by_date = {d: float(px) for d, px in series if float(px) > 0}
+        if not by_date:
+            return [1.0] * len(dates)
+        sorted_pairs = sorted(by_date.items(), key=lambda x: x[0])
+        first_px = sorted_pairs[0][1]
+        aligned: list[float] = []
+        last_px = first_px
+        idx_s = 0
+        for d in dates:
+            if d in by_date:
+                last_px = by_date[d]
+            else:
+                while idx_s + 1 < len(sorted_pairs) and sorted_pairs[idx_s + 1][0] <= d:
+                    idx_s += 1
+                    last_px = sorted_pairs[idx_s][1]
+            aligned.append(last_px)
+        return aligned
+
     def _aligned_returns(
         self,
         weights: dict[str, float],
         benchmark: str,
         range_str: str,
     ) -> tuple[list[str], list[float], list[float]]:
-        """Fetch historical closes and return aligned (dates, portfolio_daily_rets, bench_daily_rets)."""
+        """Fetch date-aligned, FX-adjusted closes and return quarterly-rebalanced portfolio & benchmark daily returns."""
         clean_weights = {k.strip().upper(): float(v) for k, v in weights.items() if float(v) > 0}
         if not clean_weights:
             clean_weights = {"XEQT.TO": 100.0}
@@ -37,28 +60,57 @@ class PortfolioAnalyticsEngine:
 
         bench_sym = benchmark.strip().upper() or "XEQT.TO"
         bench_series = self.market_provider.fetch_history_closes(bench_sym, range_str=range_str)
-        symbol_series = {
-            sym: self.market_provider.fetch_history_closes(sym, range_str=range_str)
-            for sym in norm_w
-        }
-
-        min_len = min([len(bench_series)] + [len(s) for s in symbol_series.values()])
-        if min_len < 3:
+        if len(bench_series) < 3:
             return ["D001", "D002"], [0.0], [0.0]
 
-        dates = [pt[0] for pt in bench_series[-min_len:]]
-        bench_closes = [pt[1] for pt in bench_series[-min_len:]]
+        dates = [pt[0] for pt in bench_series]
+        bench_closes = [float(pt[1]) for pt in bench_series]
         bench_rets = [
             (bench_closes[i] - bench_closes[i - 1]) / bench_closes[i - 1]
-            for i in range(1, min_len)
+            if bench_closes[i - 1] > 0
+            else 0.0
+            for i in range(1, len(dates))
         ]
 
-        port_rets = [0.0] * (min_len - 1)
-        for sym, w in norm_w.items():
-            cls = [pt[1] for pt in symbol_series[sym][-min_len:]]
-            for i in range(1, min_len):
-                ret = (cls[i] - cls[i - 1]) / cls[i - 1] if cls[i - 1] > 0 else 0.0
-                port_rets[i - 1] += w * ret
+        # Fetch historical USD/CAD FX closes when any weighted asset is USD-denominated
+        fx_series: list[float] | None = None
+        has_usd = False
+        for sym in norm_w:
+            q = self.market_provider.get_quote(sym)
+            if q is not None and q.currency == Currency.USD:
+                has_usd = True
+                break
+        if has_usd and self.market_provider.settings.live_market_data:
+            raw_fx = self.market_provider.fetch_history_closes("CAD=X", range_str=range_str)
+            if len(raw_fx) >= 3:
+                fx_series = self._align_series_to_dates(dates, raw_fx)
+
+        sym_daily_rets: dict[str, list[float]] = {}
+        for sym in norm_w:
+            raw_s = self.market_provider.fetch_history_closes(sym, range_str=range_str)
+            if len(raw_s) < 3:
+                sym_daily_rets[sym] = [0.0] * (len(dates) - 1)
+                continue
+            closes = self._align_series_to_dates(dates, raw_s)
+            q = self.market_provider.get_quote(sym)
+            if fx_series is not None and q is not None and q.currency == Currency.USD:
+                closes = [closes[i] * fx_series[i] for i in range(len(dates))]
+            sym_daily_rets[sym] = [
+                (closes[i] - closes[i - 1]) / closes[i - 1] if closes[i - 1] > 0 else 0.0
+                for i in range(1, len(dates))
+            ]
+
+        # Quarterly (every 63 trading days) sleeve rebalancing instead of unrealistic daily costless rebalancing
+        sleeves = {sym: w for sym, w in norm_w.items()}
+        port_rets: list[float] = []
+        for i in range(len(dates) - 1):
+            prev_tot = max(sum(sleeves.values()), 1e-8)
+            for sym in norm_w:
+                sleeves[sym] *= (1.0 + sym_daily_rets[sym][i])
+            new_tot = sum(sleeves.values())
+            port_rets.append((new_tot - prev_tot) / prev_tot)
+            if (i + 1) % 63 == 0 and new_tot > 0:
+                sleeves = {sym: new_tot * w for sym, w in norm_w.items()}
 
         return dates, port_rets, bench_rets
 
@@ -140,23 +192,26 @@ class PortfolioAnalyticsEngine:
         weights: dict[str, float],
         initial_capital_cad: float = 10000.0,
         days: int = 252,
-        paths: int = 200,
+        paths: int = 1000,
     ) -> dict[str, Any]:
-        """Simulate future wealth distribution using empirical drift & volatility."""
+        """Simulate future wealth distribution via GBM with fat-tail jump shocks."""
         _, port_rets, _ = self._aligned_returns(weights, "XEQT.TO", "1y")
-        n = max(len(port_rets), 1)
-        mean_r = sum(port_rets) / n
-        std_r = math.sqrt(sum((r - mean_r) ** 2 for r in port_rets) / max(n - 1, 1))
-        std_r = max(std_r, 0.004)
+        log_rets = [math.log(max(1.0 + r, 1e-4)) for r in port_rets] or [0.0]
+        n = max(len(log_rets), 1)
+        log_mean = sum(log_rets) / n
+        log_std = math.sqrt(sum((lr - log_mean) ** 2 for lr in log_rets) / max(n - 1, 1))
+        log_std = max(log_std, 0.004)
+        drift = log_mean - 0.5 * log_std * log_std
 
         rng = random.Random(42)
         finals: list[float] = []
         for _ in range(paths):
             val = initial_capital_cad
             for _d in range(days):
-                shock = rng.gauss(mean_r, std_r)
-                val = max(1.0, val * (1.0 + shock))
-            finals.append(round(val, 2))
+                # Mixture fat-tail (5% probability of 2.2x tail volatility regime)
+                scale = 2.2 if rng.random() < 0.05 else 1.0
+                val *= math.exp(drift + log_std * scale * rng.gauss(0.0, 1.0))
+            finals.append(round(max(1.0, val), 2))
         finals.sort()
 
         p10 = finals[max(0, int(paths * 0.10) - 1)]

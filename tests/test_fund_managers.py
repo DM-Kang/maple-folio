@@ -535,6 +535,55 @@ class FundManagerTests(unittest.TestCase):
             self.assertEqual(rev["hired_count"], 1)
             self.assertEqual(len(repo.list_agents()), 3)
             self.assertIsNotNone(rev["discovered_preset"])
+
+            # Verify live Smart Handover: healthy CAD ETF is handed over in-kind while deep-loss position is liquidated
+            fired_live = FundManagerAgent(
+                name="현물 인계 테스트 부진 PM",
+                personality=AgentPersonality.AGGRESSIVE,
+                budget_currency=Currency.CAD,
+                allocated_budget=2500.0,
+                cash_balance=500.0,
+                total_value=1700.0,
+                peak_value=2500.0,
+                return_pct=-12.0,
+                created_at=utc_now() - timedelta(days=14),
+                positions=[
+                    AgentPosition(
+                        symbol="XEQT.TO",
+                        name="iShares Core Equity ETF Portfolio",
+                        asset_type=AssetType.ETF,
+                        currency=Currency.CAD,
+                        quantity=20.0,
+                        avg_cost=30.0,
+                        market_price=34.25,
+                        market_value=685.0,
+                        acquired_at=utc_now() - timedelta(days=4),
+                    ),
+                    AgentPosition(
+                        symbol="VFV.TO",
+                        name="Vanguard S&P 500 Index ETF",
+                        asset_type=AssetType.ETF,
+                        currency=Currency.CAD,
+                        quantity=2.0,
+                        avg_cost=180.0,
+                        market_price=140.0,
+                        market_value=280.0,
+                        acquired_at=utc_now() - timedelta(days=4),
+                    ),
+                ],
+            )
+            repo.save_agent(fired_live)
+            rev2_res = client.post("/api/fund-managers/chief/talent-review")
+            self.assertEqual(rev2_res.status_code, 200)
+            rev2 = rev2_res.json()
+            self.assertEqual(rev2["hired_count"], 1)
+            hired_info = rev2["hired_agents"][0]
+            self.assertIn("XEQT.TO", hired_info["handed_over_symbols"])
+            self.assertIn("VFV.TO", hired_info["liquidated_symbols"])
+            successor = repo.get_agent(hired_info["agent_id"])
+            assert successor is not None
+            self.assertEqual([p.symbol for p in successor.positions], ["XEQT.TO"])
+            self.assertGreater(successor.cash_balance, 500.0)
             self.assertIsNotNone(rev["discovered_team_preset"])
             disc_id = rev["discovered_preset"]["preset_id"]
             disc_team_id = rev["discovered_team_preset"]["team_id"]

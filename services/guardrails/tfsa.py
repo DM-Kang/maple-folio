@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from shared.schemas import (
+    SAFE_CASH_SYMBOLS,
     AssetQuote,
     Currency,
     GuardrailIssue,
@@ -13,6 +14,7 @@ from shared.schemas import (
     OrderSide,
     PortfolioSettings,
     TFSAAccountSnapshot,
+    us_dividend_withholding_ratio,
     utc_now,
 )
 
@@ -180,12 +182,20 @@ class TFSAGuardrailEvaluator:
                     ),
                 )
             )
-        if quote.currency == Currency.USD and quote.dividend_yield_pct > 0.0 and side == OrderSide.BUY:
+        us_wh_ratio = us_dividend_withholding_ratio(quote.symbol, quote.currency)
+        if us_wh_ratio > 0.0 and quote.dividend_yield_pct > 0.0 and side == OrderSide.BUY:
+            if quote.currency == Currency.USD:
+                wh_msg = "TFSA 내 미국 상장 종목 배당금에는 미국 원천징수세 15%가 부과되며 환급되지 않습니다."
+            else:
+                wh_msg = (
+                    f"{quote.symbol}은(는) CAD 상장 미국 편입 ETF(미국 비중 약 {int(us_wh_ratio * 100)}%)로 "
+                    "TFSA 내 미국 배당분에 대해 펀드 레벨에서 15% 원천징수세가 적용됩니다."
+                )
             issues.append(
                 GuardrailIssue(
                     code="US_WITHHOLDING_TAX_15",
                     severity=GuardrailStatus.WARN,
-                    message="TFSA 내 미국 상장 종목 배당금에는 미국 원천징수세 15%가 부과되며 환급되지 않습니다.",
+                    message=wh_msg,
                 )
             )
 
@@ -233,7 +243,7 @@ class TFSAGuardrailEvaluator:
             cycle_signal is not None
             and settings.crash_buy_freeze_enabled
             and side == OrderSide.BUY
-            and quote.symbol != "CASH.TO"
+            and quote.symbol not in SAFE_CASH_SYMBOLS
         ):
             if cycle_signal.phase == MarketCyclePhase.CRASH:
                 issues.append(
@@ -242,7 +252,7 @@ class TFSAGuardrailEvaluator:
                         severity=GuardrailStatus.BLOCK,
                         message=(
                             f"시장 폭락 경보(CRASH, 위험도 {cycle_signal.crash_risk_score:.0f}점)로 인해 "
-                            f"회복 시점까지 {quote.symbol} 신규 매수가 동결되었습니다. (CASH.TO 대피만 허용)"
+                            f"회복 시점까지 {quote.symbol} 신규 매수가 동결되었습니다. (CASH.TO·CBIL.TO 등 안전자산 대피만 허용)"
                         ),
                     )
                 )

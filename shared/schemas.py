@@ -20,6 +20,42 @@ def default_proposal_expiry() -> datetime:
     return utc_now() + timedelta(hours=24)
 
 
+SAFE_CASH_SYMBOLS: frozenset[str] = frozenset(
+    {"CASH.TO", "CBIL.TO", "PSA.TO", "CSAV.TO", "CMR.TO", "ZMMK.TO", "MNY.TO"}
+)
+
+# Approximate US equity weight for Canadian-listed ETFs holding US stocks directly
+# (15% US Level-1 dividend withholding applies internally inside TFSA)
+US_EQUITY_EXPOSURE_BY_CAD_ETF: dict[str, float] = {
+    "VFV.TO": 1.0,
+    "VSP.TO": 1.0,
+    "ZSP.TO": 1.0,
+    "XUS.TO": 1.0,
+    "XQQ.TO": 1.0,
+    "ZQQ.TO": 1.0,
+    "QQC.TO": 1.0,
+    "TEC.TO": 0.90,
+    "XEQT.TO": 0.45,
+    "VEQT.TO": 0.45,
+    "ZEQT.TO": 0.45,
+    "XGRO.TO": 0.36,
+    "VGRO.TO": 0.36,
+    "XBAL.TO": 0.27,
+    "VBAL.TO": 0.27,
+    "XAW.TO": 0.62,
+    "VXC.TO": 0.62,
+}
+
+
+def us_dividend_withholding_ratio(symbol: str, currency: Currency | str) -> float:
+    """Return fraction of dividends subject to 15% US withholding tax inside a TFSA."""
+    cur_val = currency.value if isinstance(currency, Currency) else str(currency).upper()
+    sym = symbol.strip().upper()
+    if cur_val == Currency.USD.value or sym.endswith(".NE"):
+        return 1.0
+    return US_EQUITY_EXPOSURE_BY_CAD_ETF.get(sym, 0.0)
+
+
 class AssetType(str, Enum):
     STOCK = "STOCK"
     ETF = "ETF"
@@ -544,6 +580,8 @@ class FundManagerAgent(BaseModel):
     return_pct: float = 0.0
     drawdown_pct: float = 0.0
     peak_value: float = 3000.0
+    twr_factor: float = 1.0
+    twr_base_value: float = 0.0
     max_drawdown_pct: float = Field(default=10.0, gt=0.5, le=90.0)
     max_single_trade_pct: float = Field(default=35.0, gt=1.0, le=100.0)
     max_daily_trades: int = Field(default=3, ge=1, le=50)
@@ -695,6 +733,8 @@ class PaperTradeRecord(BaseModel):
     currency: Currency = Currency.CAD
     value_cad: float = 0.0
     realized_pnl_cad: float = 0.0
+    fx_fee_cad: float = 0.0
+    slippage_cad: float = 0.0
     holding_days: int = 0
     market_phase: str = "NEUTRAL"
     rationale: str = ""
@@ -787,6 +827,8 @@ class PaperTestSession(BaseModel):
     current_equity_cad: float = 10000.0
     peak_equity_cad: float = 10000.0
     max_drawdown_pct: float = 0.0
+    total_dividends_cad: float = 0.0
+    total_fees_cad: float = 0.0
     cycles_run: int = 0
     started_at: datetime = Field(default_factory=utc_now)
     ended_at: datetime | None = None
