@@ -49,6 +49,18 @@
     .brand h1 { margin: 0; font-size: 18px; letter-spacing: -0.02em; }
     .brand small { color: var(--muted); font-size: 12px; display: block; }
     .header-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .lang-select {
+      background: #101829;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 5px 11px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      width: auto;
+    }
+    .lang-select:hover { border-color: var(--accent); }
     .badge {
       display: inline-flex; align-items: center; gap: 6px;
       padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
@@ -181,6 +193,10 @@
       </div>
     </div>
     <div class="header-actions">
+      <select id="langSelect" class="lang-select" aria-label="Language" onchange="setLanguage(this.value)">
+        <option value="ko">🇰🇷 한국어</option>
+        <option value="en">🇺🇸 English</option>
+      </select>
       <span id="liveSyncBadge" class="badge green"><span class="pulse-dot"></span>실시간 자동 업데이트</span>
       <span id="modeBadge" class="badge amber">DRY-RUN 시뮬레이션</span>
       <span id="tfsaRoomBadge" class="badge blue">TFSA 잔여 한도: -</span>
@@ -196,7 +212,7 @@
   <nav class="tab-nav" role="tablist" aria-label="기능 탭">
     <button class="tab-btn active" data-tab="tab-market" onclick="switchTab('tab-market')">시장 · 뉴스 · 캘린더</button>
     <button class="tab-btn" data-tab="tab-recs" onclick="switchTab('tab-recs')">종목 추천 · 검색</button>
-    <button class="tab-btn" data-tab="tab-orders" onclick="switchTab('tab-orders')">주문 승인 큐 · 알림 <span id="tabOrdersCount" class="badge amber" style="padding:1px 7px;font-size:11px;">0</span></button>
+    <button class="tab-btn" data-tab="tab-orders" onclick="switchTab('tab-orders')">주문 승인 · 알림 <span id="tabOrdersCount" class="badge amber" style="padding:1px 7px;font-size:11px;">0</span></button>
     <button class="tab-btn" data-tab="tab-fm" onclick="switchTab('tab-fm')">펀드 매니저 모드 <span id="tabFmCount" class="badge blue" style="padding:1px 7px;font-size:11px;">0</span></button>
     <button class="tab-btn" data-tab="tab-analytics" onclick="switchTab('tab-analytics')">분석 · 백테스트 · TFSA</button>
     <button class="tab-btn" data-tab="tab-portfolio" onclick="switchTab('tab-portfolio')">포트폴리오 · 연동/보안</button>
@@ -276,8 +292,8 @@
     <div id="tab-orders" class="tab-panel">
       <section>
         <div class="section-head">
-          <h2>3. Human-in-the-Loop 주문 승인 큐 &amp; 모바일 알림/브리핑</h2>
-          <span class="badge amber">승인 잠금장치 + SHA-256 지문 검증 활성</span>
+          <h2>3. 주문 승인 대기열 (수동 최종 승인) &amp; 모바일 알림·브리핑</h2>
+          <span class="badge amber">승인 잠금장치 + SHA-256 무결성 검증 활성</span>
         </div>
         <div id="proposalList" class="proposal-list" style="margin-bottom:18px;"></div>
 
@@ -326,8 +342,8 @@
           <h2>4. 기관형 펀드 매니저 모드 (6단계 운용 · 감시 · 강세/약세 토론 · X-Ray)</h2>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
             <span id="fmModeBadge" class="badge amber">수동 사이클 모드</span>
-            <button onclick="syncAiModels(true)">AI 모델 실시간 동기화</button>
-            <button onclick="reallocateCapital()">CIO 우수PM 자본 재배분</button>
+            <button onclick="syncAiModels(true)">AI 모델 동기화</button>
+            <button onclick="reallocateCapital()">CIO 우수 PM 자본 재배분</button>
             <button class="primary" onclick="runFundManagerCycle()">전체 팀 운용·감시 사이클 실행</button>
           </div>
         </div>
@@ -449,7 +465,7 @@
         </div>
 
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin:0 0 8px;">
-          <h3 style="margin:0;font-size:14px;color:var(--muted);">부하 펀드 매니저 에이전트 (팀별·개별 예산 운용)</h3>
+          <h3 style="margin:0;font-size:14px;color:var(--muted);">전담 펀드매니저 에이전트 (팀별·개별 예산 운용)</h3>
           <div id="agentTeamFilterBar" style="display:flex;gap:6px;flex-wrap:wrap;"></div>
         </div>
         <div id="agentGrid" class="rec-grid" style="margin-bottom:16px;"></div>
@@ -482,7 +498,7 @@
           <div>
             <h3 style="margin:0 0 8px;font-size:14px;color:var(--muted);">6단계 팀 협의 · 강세/약세 토론 내역</h3>
             <div id="consultationList" class="news-list" style="margin-bottom:14px;"></div>
-            <h3 style="margin:0 0 8px;font-size:14px;color:var(--muted);">대장 감시 · 활동 중지 · 재배분 로그</h3>
+            <h3 style="margin:0 0 8px;font-size:14px;color:var(--muted);">CIO 감독 · 활동 중지 · 자본 재배분 로그</h3>
             <div id="supervisionList" class="news-list"></div>
           </div>
         </div>
@@ -496,7 +512,7 @@
         </div>
         <div class="card" style="margin-bottom:14px;border-left:3px solid var(--green);">
           <div class="form-grid">
-            <div class="form-field"><label>테스트 이름</label><input id="paperNameInput" type="text" value="실전 투입 전 PM 검증" /></div>
+            <div class="form-field"><label>테스트 이름</label><input id="paperNameInput" type="text" value="실전 투입 전 모의 검증" /></div>
             <div class="form-field"><label>테스트 대상 팀</label><select id="paperTargetTeam"><option value="">전체 활성 매니저 (합산)</option></select></div>
             <div class="form-field"><label>모의 초기 자본 (CAD)</label><input id="paperCapital" type="number" step="500" min="500" value="10000" /></div>
             <div class="form-field"><label>비교 벤치마크</label><select id="paperBenchmark"><option value="XEQT.TO">XEQT.TO</option><option value="VFV.TO">VFV.TO</option></select></div>
@@ -522,7 +538,7 @@
             <select id="paperAutoStepMarketHoursOnly" style="width:auto;"><option value="true">정규장만 (평일 09:30~16:00 ET)</option><option value="false">24시간 상시</option></select>
             <select id="paperAutoStepInterval" style="width:auto;"><option value="180">정기 3시간 (180분)</option><option value="240">정기 4시간 (240분)</option><option value="360">정기 6시간 (360분)</option><option value="720">정기 12시간 (720분)</option></select>
             <select id="paperAutoStepMovePct" style="width:auto;"><option value="2">급변 ±2%</option><option value="3">급변 ±3%</option><option value="5">급변 ±5%</option></select>
-            <button class="primary" style="padding:4px 8px;" onclick="savePaperAutoStepConfig()">자동스텝 저장</button>
+            <button class="primary" style="padding:4px 8px;" onclick="savePaperAutoStepConfig()">자동 스텝 저장</button>
             <span id="paperAutoStepBadge" class="badge blue">대기</span>
           </div>
           <div id="paperActiveBar" style="display:flex;gap:8px;flex-wrap:wrap;font-size:12px;"></div>
@@ -673,7 +689,7 @@
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
               <button onclick="saveWsKeys()">1. 키 저장</button>
-              <button onclick="registerSnapTradeUser()">2. 유저 등록</button>
+              <button onclick="registerSnapTradeUser()">2. 사용자 등록</button>
               <button class="primary" onclick="openWsPortal()">3. 로그인 포털</button>
               <button onclick="fetchWsAccounts()">4. 계좌 조회</button>
             </div>
@@ -687,7 +703,9 @@
             <h3 style="margin:0 0 8px;font-size:14px;">데이터 백업/복원 &amp; 대시보드 PIN 잠금</h3>
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
               <button class="primary" onclick="window.location.href='/api/ops/backup'">ZIP 백업 다운로드</button>
-              <input id="restoreZipInput" type="file" accept=".zip" style="max-width:210px;" />
+              <input id="restoreZipInput" type="file" accept=".zip" style="display:none;" onchange="const s=document.getElementById('restoreZipFileName');if(s){const f=this.files&&this.files[0];s.textContent=f?f.name:(CURRENT_LANG==='en'?'No file chosen':'선택된 파일 없음');}" />
+              <button type="button" onclick="document.getElementById('restoreZipInput').click()">파일 선택</button>
+              <span id="restoreZipFileName" style="font-size:12px;color:var(--muted);align-self:center;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">선택된 파일 없음</span>
               <button onclick="uploadRestoreZip()">ZIP 복원</button>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
@@ -732,8 +750,1045 @@
   <script>
     const DRAFT_STORAGE_KEY = 'maple_form_drafts_v1';
     const SCROLL_STORAGE_KEY = 'maple_tab_scrolls_v1';
+    const LANG_STORAGE_KEY = 'maple_lang_v1';
     const DIRTY_FIELDS = new Set();
     let ACTIVE_TAB_ID = '';
+    let CURRENT_LANG = 'ko';
+    const I18N_ORIGINAL_TEXT = new WeakMap();
+    let I18N_MUTATING = false;
+    let I18N_RAF_ID = 0;
+
+    const I18N_EXACT = {
+      'MapleFolio — Wealthsimple TFSA 투자 매니저': 'MapleFolio — Wealthsimple TFSA Investment Manager',
+      '0~100% 다요인 추천 · 6단계 펀드매니저 · 백테스트/TFSA 플래너 · 알림/원격승인': '0–100% Multi-Factor Scoring · 6-Stage Fund Managers · Backtest & TFSA Planner · Alerts & Remote Kill',
+      '실시간 자동 업데이트': 'Live Auto-Sync',
+      'DRY-RUN 시뮬레이션': 'DRY-RUN Simulation',
+      '🚨 비상 종료': '🚨 Emergency Stop',
+      '🚨 비상 종료 활성됨': '🚨 Emergency Stop Active',
+      '잠금': 'Lock',
+      '🚨 비상 종료 발동 중:': '🚨 Emergency Stop Active:',
+      '비상 종료 해제 (DRY-RUN 복귀)': 'Resume (Return to DRY-RUN)',
+      '시장 · 뉴스 · 캘린더': 'Market · News · Calendar',
+      '종목 추천 · 검색': 'Recommendations · Search',
+      '주문 승인 · 알림': 'Order Approvals · Alerts',
+      '펀드 매니저 모드': 'Fund Managers',
+      '분석 · 백테스트 · TFSA': 'Analytics · Backtest · TFSA',
+      '포트폴리오 · 연동/보안': 'Portfolio · Broker & Security',
+      '1. 전체 주식시장 판세 · 주요 뉴스 · 이벤트 캘린더': '1. Market Overview · News · Event Calendar',
+      '데이터 소스 확인 중...': 'Checking data source...',
+      '분석 중...': 'Analyzing...',
+      '시장 데이터를 불러오는 중입니다...': 'Loading market data...',
+      '5단계 시장 사이클 감지기 (폭락 방어 · 상승 돌파 · 과열 FOMO 브레이크)': '5-Stage Market Cycle Detector (Crash Guard · Breakout · Overheat FOMO Brake)',
+      '주요 금융 뉴스 & 호재/악재': 'Key Financial News & Catalysts',
+      '섹터별 흐름': 'Sector Trends',
+      'BoC/Fed 금리 · CPI · 실적/배당 캘린더': 'BoC/Fed Rates · CPI · Earnings & Dividend Calendar',
+      '2. Wealthsimple TFSA 추천 종목 (0~100%) & 자유 티커 검색': '2. Wealthsimple TFSA Picks (0–100%) & Ticker Search',
+      '전체 자산유형': 'All Asset Types',
+      '주식 (STOCK)': 'Stocks (STOCK)',
+      '펀드 (FUND)': 'Funds (FUND)',
+      '전체 통화': 'All Currencies',
+      'CAD (환전수수료 0%)': 'CAD (0% FX Fee)',
+      '티커 검색': 'Search Tickers',
+      '유니버스 추가': 'Add to Universe',
+      '주문 제안': 'Propose Order',
+      '★ 알림': '★ Alert',
+      '3. 주문 승인 대기열 (수동 최종 승인) & 모바일 알림·브리핑': '3. Order Approval Queue (Human-in-the-Loop) & Mobile Alerts',
+      '승인 잠금장치 + SHA-256 무결성 검증 활성': 'Approval Latch + SHA-256 Integrity Verification Active',
+      'Telegram / Discord / Slack 알림 연동': 'Telegram / Discord / Slack Alert Integrations',
+      '알림 설정 저장': 'Save Alert Settings',
+      '테스트 알림 발송': 'Send Test Alert',
+      '미설정': 'Not Configured',
+      'AI 데일리 브리핑 리포트': 'AI Daily Briefing Report',
+      '데일리 브리핑 생성 · 발송': 'Generate & Send Briefing',
+      '4. 기관형 펀드 매니저 모드 (6단계 운용 · 감시 · 강세/약세 토론 · X-Ray)': '4. Institutional Fund Manager Mode (6-Stage Desk · Bull/Bear Debate · X-Ray)',
+      '수동 사이클 모드': 'Manual Cycle Mode',
+      '자동 운용 사이클 활성': 'Auto Cycle Mode Active',
+      'AI 모델 동기화': 'Sync AI Models',
+      'CIO 우수 PM 자본 재배분': 'CIO Capital Reallocation',
+      '전체 팀 운용·감시 사이클 실행': 'Run All Teams Cycle',
+      'AI API 키 설정 (Gemini · OpenAI · Anthropic · Ollama — 암호화 저장 · 재시작 불필요)': 'AI API Credentials (Gemini · OpenAI · Anthropic · Ollama — Encrypted · Hot-Reload)',
+      'Gemini 키 발급 ↗': 'Get Gemini Key ↗',
+      'Gemini 키 삭제': 'Clear Gemini Key',
+      '암호화 저장 & 즉시 모델 동기화': 'Encrypt, Save & Sync Models',
+      '기관형 6단계 파이프라인:': 'Institutional 6-Stage Pipeline:',
+      '전문 데스크 통제 설정 (독립 리스크 X-Ray · TFSA 준법감시 · 애널리스트 · 트레이더)': 'Desk Governance Controls (Independent Risk X-Ray · TFSA Compliance · Analyst · Trader)',
+      '전문 데스크 설정 저장': 'Save Desk Controls',
+      '팀 단일 종목 상한 (%)': 'Team Max Single Symbol (%)',
+      '숨은 팩터(X-Ray) 상한 (%)': 'Hidden Factor (X-Ray) Cap (%)',
+      '최대 허용 변동성 (%)': 'Max Volatility Limit (%)',
+      '팀 일일 거래 상한 (CRA)': 'Team Daily Trade Cap (CRA)',
+      '팀 30일 거래 상한 (CRA)': 'Team 30-Day Trade Cap (CRA)',
+      '최소 보유 기간 (일, CRA)': 'Min Holding Period (Days, CRA)',
+      '당일 왕복매매 차단 (CRA)': 'Block Same-Day Roundtrip (CRA)',
+      '차단 활성': 'Block Active',
+      '허용': 'Allow',
+      'CRA 비데이트레이딩 원칙': 'CRA Anti-Daytrading Rule',
+      '준수 (활성)': 'Enforce (Active)',
+      '완화': 'Relaxed',
+      '폭락 방어 매수동결': 'Crash Guard Buy Freeze',
+      '활성': 'Enabled',
+      '비활성': 'Disabled',
+      '매수동결 위험점수 기준': 'Buy-Freeze Risk Score Threshold',
+      '현금화 위험점수 기준': 'Liquidation Risk Score Threshold',
+      '상승장 트레일링 스탑 (%)': 'Breakout Trailing Stop (%)',
+      '지정가(LIMIT) 기준 (CAD)': 'Use LIMIT Order Above (CAD)',
+      '독립 리스크 거부권': 'Risk Manager Veto Power',
+      'TFSA 준법감시 거부권': 'TFSA Compliance Veto Power',
+      'VETO 활성': 'VETO Enabled',
+      '경고만': 'Warn Only',
+      '리서치 애널리스트 AI': 'Research Analyst AI',
+      '리서치 AI 모델': 'Research AI Model',
+      '대장 에이전트 (Chief CIO) — 총괄 감시 · 사전 승인 · 정기 평가(해고/발굴)': 'Chief CIO — Oversight · Pre-Trade Approval · Periodic Talent Review',
+      '정기 평가 · 해고/프리셋 발굴 즉시 실행': 'Run Talent Review & Discovery Now',
+      '대장 설정 저장': 'Save Chief CIO Config',
+      '대장 AI 제공자': 'Chief AI Provider',
+      '대장 AI 모델 (실시간 동기화)': 'Chief AI Model (Live Synced)',
+      '승인 심사 엄격도': 'Approval Strictness',
+      '전역 최대 낙폭 한도 (%)': 'Global Max Drawdown (%)',
+      '일일 이상매매 한도 (회)': 'Daily Anomaly Trade Cap',
+      '연속 반려 중지 한도 (회)': 'Consecutive Rejections Pause Cap',
+      '자동 중지': 'Auto-Suspend',
+      '백그라운드 자동 운용': 'Background Auto-Run',
+      '수동/버튼 실행': 'Manual Trigger',
+      '실시간 자동 실행': 'Live Auto-Execution',
+      'AI 심사권 (Conviction Gate)': 'AI Conviction Gate',
+      '활성 (AI가 승인/축소/반려)': 'Enabled (Approve / Trim / Reject)',
+      '비활성 (코멘트만)': 'Disabled (Commentary Only)',
+      'AI 최소 승인 확신도 (%)': 'AI Min Conviction (%)',
+      '정기 인사평가 (해고/발굴)': 'Periodic Talent Review',
+      '활성 (주기 자동 실행)': 'Enabled (Scheduled)',
+      '평가 주기 (시간)': 'Review Interval (Hours)',
+      '부진 PM 해고 수익률 (%)': 'Fire Threshold Return (%)',
+      '해고 전 최소 운용일 (일)': 'Min Active Days Before Firing',
+      '신규 프리셋 자동 발굴': 'Auto-Discover Presets',
+      '활성 (추천 라이브러리에 추가)': 'Enabled (Add to Catalog)',
+      '대장 지시사항': 'Chief CIO Instructions',
+      '심사 기준 입력': 'Enter CIO evaluation directives',
+      '팀당 예산 (CAD)': 'Budget per Team (CAD)',
+      '동시 운용 중인 팀 현황 보드': 'Concurrent Active Teams Board',
+      '각 팀은 독립된 리스크 한도(엄격도·MDD·트레일링스탑)로 병행 운용됩니다.': 'Each team runs independently with its own strictness, MDD, and trailing-stop limits.',
+      '추천 펀드매니저 프리셋 라이브러리 (원클릭 팀 합류)': 'Curated PM Preset Library (One-Click Hire)',
+      '미참여 프리셋 일괄 추가': 'Hire All Missing Presets',
+      '전담 펀드매니저 에이전트 (팀별·개별 예산 운용)': 'Dedicated Fund Manager Agents (Per-Team & Per-Budget)',
+      '새 부하 에이전트 추가 / 세팅': 'Add / Configure Fund Manager Agent',
+      '초기화': 'Reset',
+      '에이전트 이름': 'Agent Name',
+      '소속 팀': 'Assigned Team',
+      '미배정 (전역 기본)': 'Unassigned (Global Default)',
+      '투자 성향': 'Investment Style',
+      'AI 제공자': 'AI Provider',
+      'AI 모델 (실시간 동기화)': 'AI Model (Live Synced)',
+      '할당 예산': 'Allocated Budget',
+      '예산 통화': 'Budget Currency',
+      '최대 낙폭 (%)': 'Max Drawdown (%)',
+      '1회 최대 비중 (%)': 'Max Single Trade (%)',
+      '일일 거래 한도': 'Max Daily Trades',
+      '최소 추천도 (%)': 'Min Score (%)',
+      '허용 통화': 'Allowed Currencies',
+      'CAD 전용': 'CAD Only',
+      'USD 전용': 'USD Only',
+      '실행 정책': 'Execution Policy',
+      '예산 시뮬레이션 자율': 'Paper Simulation Autonomous',
+      '내 최종승인 큐 전송': 'Route to Approval Queue',
+      '실계좌 자율 연동': 'Live Autonomous',
+      '전략 메모': 'Strategy Notes',
+      '에이전트 저장': 'Save Agent',
+      '6단계 팀 협의 · 강세/약세 토론 내역': '6-Stage Team Consultations · Bull/Bear Debate',
+      'CIO 감독 · 활동 중지 · 자본 재배분 로그': 'CIO Supervision · Suspensions · Reallocation Log',
+      '모의 투자 테스트 랩 (Paper Test Mode · 자동 학습 · 종료 리포트)': 'Paper Trading Lab (Sandbox · Adaptive Learning · Readiness Report)',
+      '대기 중': 'Idle',
+      '대기': 'Idle',
+      '대기 중 (샌드박스)': 'Idle (Sandbox)',
+      '테스트 이름': 'Test Name',
+      '테스트 대상 팀': 'Target Team',
+      '전체 활성 매니저 (합산)': 'All Active Managers (Combined)',
+      '모의 초기 자본 (CAD)': 'Initial Paper Capital (CAD)',
+      '비교 벤치마크': 'Benchmark',
+      '고속 검증 기간': 'Fast Replay Window',
+      '최근 30 거래일': 'Last 30 Trading Days',
+      '최근 60 거래일': 'Last 60 Trading Days',
+      '최근 90 거래일': 'Last 90 Trading Days',
+      '최근 180 거래일 (약 9개월)': 'Last 180 Trading Days (~9M)',
+      '최근 250 거래일 (1년)': 'Last 250 Trading Days (1Y)',
+      '연도별 스트레스 시작연도': 'Stress Test Start Year',
+      '연도별 스트레스 종료연도': 'Stress Test End Year',
+      '최근 연도 가중 학습 (Time-Decay)': 'Recency-Weighted Learning (Time-Decay)',
+      '활성 (최근 연도 가중)': 'Enabled (Recency-Weighted)',
+      '비활성 (전 연도 동일)': 'Disabled (Equal Weight)',
+      '+ 선택 팀 실시간 모의투자 시작': '+ Start Live Paper (Selected Team)',
+      '+ 운용 팀 전체 실시간 동시 시작': '+ Start All Active Teams Live',
+      '전체 세션 1사이클 동시 진행': 'Step All Sessions (+1 Cycle)',
+      '전체 세션 종료 & 비교 리포트': 'Finish All & Compare',
+      '선택 팀 고속 검증 (즉시 리포트)': 'Fast Replay (Instant Report)',
+      '운용 중인 모든 팀 일괄 비교': 'Compare All Active Teams',
+      '30년 연도별 스트레스 테스트 & 학습': '30-Year Stress Test & Learning',
+      '실시간 하이브리드 자동스텝 (60초 무료 감시 + 급변 시 즉시 대응):': 'Live Hybrid Auto-Step (60s Free Quote Watch + Instant Volatility Trigger):',
+      '하이브리드 활성': 'Hybrid Active',
+      '수동 스텝만': 'Manual Steps Only',
+      '정규장만 (평일 09:30~16:00 ET)': 'Market Hours Only (Mon–Fri 09:30–16:00 ET)',
+      '24시간 상시': '24/7 Always On',
+      '정기 3시간 (180분)': 'Every 3h (180m)',
+      '정기 4시간 (240분)': 'Every 4h (240m)',
+      '정기 6시간 (360분)': 'Every 6h (360m)',
+      '정기 12시간 (720분)': 'Every 12h (720m)',
+      '급변 ±2%': 'Move ±2%',
+      '급변 ±3%': 'Move ±3%',
+      '급변 ±5%': 'Move ±5%',
+      '자동 스텝 저장': 'Save Auto-Step',
+      '모의투자 종료 리포트 & 실전 투입 적합도': 'Paper Test Report & Go-Live Readiness',
+      '리포트 .md 다운로드': 'Download .md Report',
+      '자동 학습 메모리 (Adaptive Learning) & 이력': 'Adaptive Learning Memory & History',
+      '학습 반영 활성': 'Learning Enabled',
+      '학습 비활성': 'Learning Disabled',
+      '학습 초기화': 'Reset Learning',
+      '정기 최신 장세 자동학습:': 'Scheduled Auto-Learning:',
+      '자동 스케줄 활성': 'Schedule Active',
+      '7일마다 (주 1회)': 'Every 7 Days (Weekly)',
+      '14일마다 (격주)': 'Every 14 Days (Biweekly)',
+      '30일마다 (월 1회)': 'Every 30 Days (Monthly)',
+      '최근 30일 학습': 'Last 30D Window',
+      '최근 60일 학습': 'Last 60D Window',
+      '최근 90일 학습': 'Last 90D Window',
+      '스케줄 저장': 'Save Schedule',
+      '지금 1회 실행': 'Run Learning Now',
+      '완료된 테스트 리포트 목록': 'Completed Paper Test Reports',
+      '5. 수익률 백테스트 · 몬테카를로 · 목표 비중 리밸런서 · 배당/DRIP · TFSA 입출금 원장': '5. Backtest · Monte Carlo · Target Rebalancer · Dividends/DRIP · TFSA Ledger',
+      '전략 백테스트 & 몬테카를로 시뮬레이션': 'Strategy Backtest & Monte Carlo Simulation',
+      '포트폴리오 비중 (예: XEQT.TO:50,VFV.TO:30,ZEB.TO:20)': 'Portfolio Weights (e.g., XEQT.TO:50,VFV.TO:30,ZEB.TO:20)',
+      '벤치마크': 'Benchmark',
+      '초기 자본 (CAD)': 'Initial Capital (CAD)',
+      '백테스트 · 몬테카를로 실행': 'Run Backtest & Monte Carlo',
+      '목표 비중 리밸런서 (Passiv 스타일)': 'Target Weight Rebalancer (Passiv-Style)',
+      '승인 큐 일괄 전송': 'Queue Rebalance Orders',
+      '계산': 'Calculate',
+      '배당 캘린더 · 미국 15% 원천징수 · 5년 DRIP 복리': 'Dividend Calendar · 15% US Withholding · 5-Year DRIP',
+      'TFSA 입출금 원장 & 익년 1월 1일 복원 한도 계산기': 'TFSA Contribution Ledger & Next-Year Jan 1 Room Calculator',
+      '입금 (CONTRIBUTION)': 'Contribution (Deposit)',
+      '출금 (WITHDRAWAL)': 'Withdrawal',
+      '기록': 'Record',
+      '6. 내 Wealthsimple TFSA 포트폴리오 · 실계좌 연동 · 백업/PIN 보안': '6. Wealthsimple TFSA Portfolio · Live Broker · Backup & PIN',
+      '티커': 'Ticker',
+      '수량': 'Shares',
+      '평균단가': 'Avg Cost',
+      '현재가': 'Price',
+      '평가액(CAD)': 'Value (CAD)',
+      '손익': 'P&L',
+      '비중': 'Weight',
+      '통화 · 섹터 비중': 'Currency & Sector Breakdown',
+      '최근 감사 로그': 'Recent Audit Log',
+      'TFSA 가드레일 & 계좌 설정': 'TFSA Guardrails & Account Settings',
+      '잔여 TFSA 한도 (CAD)': 'Available TFSA Room (CAD)',
+      '1회 최대 주문 (CAD)': 'Max Single Order (CAD)',
+      '단일 종목 비중 상한 (%)': 'Max Single Position (%)',
+      '안정형': 'Conservative',
+      '균형형': 'Balanced',
+      '성장형': 'Growth / Aggressive',
+      'Wealthsimple USD 계좌': 'Wealthsimple USD Account',
+      '미보유 (1.5% FX)': 'None (1.5% FX Fee)',
+      '보유 (USD 직접)': 'Active (Direct USD)',
+      'CRA TFSA 비데이트레이딩 모드': 'CRA Anti-Daytrading Mode',
+      '활성 (안전 차단)': 'Enabled (Hard Guardrail)',
+      '30일 최대 거래 상한 (CRA)': 'Max 30-Day Trades (CRA)',
+      '권장 최소 보유일 (CRA)': 'Min Holding Days (CRA)',
+      '폭락 시 신규매수 자동 동결': 'Crash Buy-Freeze Guard',
+      '활성 (CRASH 차단)': 'Enabled (Block in CRASH)',
+      'Dry-Run 모드': 'Execution Mode',
+      'DRY-RUN 활성': 'DRY-RUN Safe Mode',
+      'LIVE 모드': 'LIVE Mode',
+      '설정 저장 및 추천 재계산': 'Save Settings & Rescore',
+      'Wealthsimple TFSA 실계좌 연동 (SnapTrade)': 'Wealthsimple TFSA Live Connection (SnapTrade)',
+      '실거래 허용': 'Live Order Permission',
+      '조회 전용': 'Read-Only',
+      '승인 후 실주문': 'Execute After Approval',
+      '1. 키 저장': '1. Save Keys',
+      '2. 사용자 등록': '2. Register User',
+      '3. 로그인 포털': '3. Login Portal',
+      '4. 계좌 조회': '4. Fetch Accounts',
+      '연결된 계좌를 불러오세요': 'Fetch connected accounts first',
+      '계좌 선택 저장': 'Save Selected Account',
+      '데이터 백업/복원 & 대시보드 PIN 잠금': 'Database Backup/Restore & PIN Lock',
+      'ZIP 백업 다운로드': 'Download ZIP Backup',
+      'ZIP 복원': 'Restore ZIP',
+      'PIN 잠금 설정/해제': 'Set / Clear PIN Lock',
+      'PIN 미설정': 'PIN Not Set',
+      'PIN 잠금 활성': 'PIN Lock Active',
+      '원격 비상 종료 (Remote Kill Switch · iOS 단축어 / curl / Telegram)': 'Remote Kill Switch (iOS Shortcuts / curl / Telegram)',
+      '원격 토큰 미발급': 'Remote Token Not Issued',
+      '원격 토큰 활성': 'Remote Token Active',
+      '원격 비상 종료 토큰 발급/재발급': 'Issue / Rotate Kill Token',
+      '비상 종료 즉시 테스트': 'Test Emergency Stop Now',
+      'MapleFolio 대시보드 잠금 해제': 'Unlock MapleFolio Dashboard',
+      '설정한 PIN 번호를 입력하세요.': 'Enter your dashboard PIN.',
+      '잠금 해제': 'Unlock',
+      '상세 보기': 'Details',
+      '1사이클 진행': '+1 Cycle',
+      '종료 & 리포트': 'Finish & Report',
+      '이 팀 실행': 'Run Team',
+      '일시정지': 'Pause',
+      '재개': 'Resume',
+      '매니저 보기': 'View PMs',
+      '해산': 'Disband',
+      '편집': 'Edit',
+      '실행': 'Run',
+      '정지': 'Pause',
+      '삭제': 'Delete',
+      '운용 중': 'Active',
+      '대장 중지됨': 'Suspended by CIO',
+      '팀 참여 중': 'In Team',
+      '+ 팀에 추가': '+ Add to Team',
+      'CIO 발굴': 'CIO Discovered',
+      '현재 구성': 'Current Team',
+      '현재 운용 중인 팀 비교': 'Active Teams Comparison',
+      '전체 팀 프리셋 일괄 비교': 'All Team Presets Comparison',
+      '실시간 모의투자': 'Live Paper Trading',
+      '실투자 운용 팀': 'Live Managed Team',
+      '종목': 'Symbol',
+      '보유 수량 (Shares)': 'Shares Held',
+      '평균 매입가': 'Avg Cost',
+      '현재가': 'Price',
+      '평가액 (CAD)': 'Value (CAD)',
+      '평가손익 (수익률)': 'Unrealized P&L (%)',
+      '담당 PM': 'Manager',
+      '매니저 (성향)': 'Manager (Style)',
+      '상태': 'Status',
+      '할당 예산': 'Budget',
+      '현금 / 투자금': 'Cash / Invested',
+      '평가총액': 'Total Equity',
+      '수익률': 'Return',
+      '낙폭 (한도)': 'Drawdown (Cap)',
+      '보유 종목': 'Holdings',
+      '일시 / 사이클': 'Time / Cycle',
+      '구분': 'Side',
+      '수량 (Shares)': 'Shares',
+      '체결 단가': 'Fill Price',
+      '거래 금액 (CAD)': 'Amount (CAD)',
+      '실현손익': 'Realized P&L',
+      '국면': 'Phase',
+      '담당 PM · 판단 사유': 'Manager · Rationale',
+      '매수 BUY': 'BUY',
+      '매도 SELL': 'SELL',
+      '일시': 'Time',
+      '단가 / 예상액': 'Price / Est.',
+      '최종 집행 상태': 'Execution Status',
+      '담당 PM · AI 심사/판단 사유': 'Manager · AI & Desk Rationale',
+      '내장 결정론적 알고리즘': 'Built-in Deterministic Engine',
+      '초안정 · 원금보장': 'Ultra-Safe · Capital Shield',
+      '안정 · 절세배당': 'Stable · Tax-Free Income',
+      '밸런스 · 중위험': 'Balanced · Moderate Risk',
+      '고수익 · 고위험': 'High Alpha · High Risk',
+      '주문 실행': 'Execute Order',
+      '승인': 'Approve',
+      '거부': 'Reject',
+      '호재 · BULLISH': 'BULLISH',
+      '악재 · BEARISH': 'BEARISH',
+      '중립 · NEUTRAL': 'NEUTRAL',
+      '수동 모드': 'Manual Mode',
+      'CRA 준수': 'CRA Compliant',
+      'CRA 주의': 'CRA Caution',
+      '매수 동결 활성': 'Buy Freeze Active',
+      'FOMO 브레이크 활성': 'FOMO Brake Active',
+      '미국배당 15%': 'US 15% WHT',
+      '실시간 보드 닫기': 'Close',
+      '닫기': 'Close',
+      '실적 검증 중': 'Validating Performance',
+      '프리셋 삭제': 'Delete Preset',
+      '현재 팀 전환': 'Switch to Team',
+      '+ 동시 운용 추가': '+ Add Concurrent Team',
+      '예산 설정 후 버튼을 누르면 해당 팀이 즉시 생성됩니다.': 'Set budget and apply to deploy this team immediately.',
+      '실전 투입 전 모의 검증': 'Pre-Live Simulation Test',
+      '최고 성과': 'Top Performer',
+      '최종 보유': 'Ending Holdings',
+      '투자 종목 / 최종 보유': 'Traded / Ending Holdings',
+      '청산': 'Closed',
+      '총 손익': 'Total P&L',
+      '확정 손익': 'Realized P&L',
+      '미실현 손익': 'Unrealized P&L',
+      '누적 매수': 'Total Bought',
+      '최종 보유(평가)': 'Ending Holdings',
+      '투자 매니저': 'Managers',
+      '매수/매도': 'Buy/Sell',
+      '시점': 'Time',
+      '매니저': 'Manager',
+      '수량×단가': 'Qty × Price',
+      '금액(CAD)': 'Amount (CAD)',
+      '사유': 'Reason',
+      '성향': 'Style',
+      '거래': 'Trades',
+      '등급': 'Grade',
+      '원금보장 안정형 팀': 'Capital Shield Team',
+      '밸런스형 팀': 'Balanced Core Team',
+      'TFSA 비과세 배당·절세 팀': 'TFSA Tax-Free Income Team',
+      '사계절 바벨·전천후 팀': 'All-Weather Barbell Team',
+      '고수익 추구형 팀': 'High Alpha Growth Team',
+      'AI·반도체 집중 알파 팀': 'AI & Semiconductor Alpha Team',
+      '북미 배당귀족 인컴 팀': 'North America Dividend Aristocrats Team',
+      '캐나다 CDR 환율제로 빅테크 팀': 'Canada CDR Zero-FX Big Tech Team',
+      '금리인하·채권·현금 방어 팀': 'Rate-Cut Bond & Cash Defense Team',
+      '변동성 돌파·트레일링 스윙 팀': 'Volatility Breakout Trailing Swing Team',
+      '코어 안정 매니저': 'Core Conservative PM',
+      '글로벌 올웨더 균형 매니저': 'Global All-Weather Balanced PM',
+      '북미 성장 추구 매니저': 'North America Growth PM',
+      '캐나다 배당 인컴 매니저': 'Canada Dividend Income PM',
+      '가치·역발상 저평가 매니저': 'Value & Contrarian PM',
+      '모멘텀·추세 돌파 매니저': 'Momentum Breakout PM',
+      '폭락 방어·현금헤지 매니저': 'Crash Defense & Cash Hedge PM',
+      'CAD TFSA 절세최적화 매니저': 'CAD TFSA Tax Optimizer PM',
+      'CAD 헤지·미국빅테크 CDR 매니저': 'CAD-Hedged US Big Tech CDR PM',
+      '과열 차익·저평가 순환 매니저': 'Overheat Rotation & Value PM',
+      '변동성 방패·국채현금 매니저': 'Volatility Shield T-Bill PM',
+      '알파 돌파·트레일링 매니저': 'Alpha Breakout Trailing PM',
+      '캐나다 배당귀족 복리 매니저': 'Canada Dividend Aristocrats PM',
+      '코어 바벨·위험조정 매니저': 'Core Barbell Risk-Adjusted PM',
+      '1. 리서치 애널리스트(강세/약세 토론) → 2. 부하 PM 발의 → 3. 대장 CIO 승인 → 4. 독립 리스크(X-Ray VETO) → 5. TFSA 준법감시(VETO) → 6. 실행 트레이더 집행': '1. Research Analyst (Bull/Bear Debate) → 2. PM Proposal → 3. Chief CIO Approval → 4. Independent Risk (X-Ray VETO) → 5. TFSA Compliance (VETO) → 6. Execution Trader',
+      '순위': 'Rank',
+      '팀명 (성향)': 'Team (Risk)',
+      '알파': 'Alpha',
+      '최대낙폭': 'Max DD',
+      '샤프': 'Sharpe',
+      '승률': 'Win Rate',
+      '적합도': 'Readiness',
+      '상세': 'Details',
+      '리포트 보기': 'View Report',
+      '최근 연도 가중 학습 적용': 'Recency-Weighted Learning',
+      '전 연도 동일 가중 학습': 'Equal-Weight Learning',
+      '연도 (장세)': 'Year (Regime)',
+      '거래일': 'Trading Days',
+      '주요 종목': 'Top Symbols',
+      '정상 장세': 'Normal Market',
+      '닷컴버블 정점·하락': 'Dot-Com Peak & Drop',
+      '닷컴 침체·9.11': 'Dot-Com Bust & 9/11',
+      'IT버블 저점': 'Tech Bubble Trough',
+      '침체 반등장': 'Post-Recession Rebound',
+      '서브프라임 전조': 'Subprime Early Stress',
+      '글로벌 금융위기': 'Global Financial Crisis',
+      '금융위기 대반등': 'Post-GFC Recovery',
+      '유럽 재정위기': 'Eurozone Debt Crisis',
+      '유가급락·중국쇼크': 'Oil Crash & China Shock',
+      '미중 무역갈등': 'US-China Trade War',
+      '코로나 폭락·반등': 'COVID Crash & Rebound',
+      '고금리·인플레 하락': 'High Rates & Inflation Bear',
+      'AI 반등장': 'AI Rebound',
+      'AI 강세장': 'AI Bull Market',
+      '관세·변동성 장세': 'Tariff & Volatility Regime',
+      '현재→목표': 'Current → Target',
+      '조치': 'Action',
+      '예상금액(CAD)': 'Est. Amount (CAD)',
+      '주기': 'Frequency',
+      '배당률': 'Yield',
+      '세후 연배당': 'Net Annual Div',
+      '원천세': 'WHT',
+      '메모': 'Note',
+      '금액 CAD': 'Amount (CAD)',
+      '추가 투입 CAD': 'Extra Cash (CAD)',
+      '최소 추천도(%)': 'Min Score (%)',
+      'TSX/US 티커 또는 회사명 검색 (예: TD.TO, AAPL, VGRO.TO)': 'Search TSX/US ticker or company (e.g., TD.TO, AAPL, VGRO.TO)',
+      '123456:ABC... (암호화 저장)': '123456:ABC... (Encrypted)',
+      '예: 123456789': 'e.g., 123456789',
+      'AIza... (변경 시에만 입력)': 'AIza... (Leave blank to keep)',
+      'sk-... (선택)': 'sk-... (Optional)',
+      'sk-ant-... (선택)': 'sk-ant-... (Optional)',
+      'Ollama URL (로컬 LLM)': 'Ollama URL (Local LLM)',
+      '예: 미국 AI 모멘텀 매니저': 'e.g., US AI Momentum PM',
+      '세부 전략 입력': 'Enter strategy directives',
+      'PIN 입력': 'Enter PIN',
+      '새 PIN (4자리+, 빈칸=해제)': 'New PIN (4+ digits, blank = clear)',
+      '반려': 'Reject',
+      '매수': 'BUY',
+      '매도': 'SELL',
+      '낙폭': 'Drawdown',
+      '보유 없음': 'No Holdings',
+      '특이사항 없음': 'No Events',
+      '계좌 없음': 'No Accounts',
+      '내장 룰 엔진 (API 키 불필요)': 'Built-in Rule Engine (No API Key)',
+      '관심종목 목표가 알림:': 'Watchlist Price Alerts:',
+      '단독 전환': 'Switch Solo',
+      '동시 운용 추가': 'Add Concurrent',
+      '대장 중지': 'Suspended by CIO',
+      '미확인': 'Unverified',
+      'LIVE TRADING 활성': 'LIVE TRADING ACTIVE',
+      '아직 생성된 주문 제안이 없습니다.': 'No order proposals created yet.',
+      '아직 누적된 학습 교훈이 없습니다.': 'No accumulated learning lessons yet.',
+      '모의투자를 종료하거나 고속 검증을 실행하면 수익률·알파·CRA 준수·에이전트별 성적표가 여기에 표시됩니다.': 'Finish a paper session or run Fast Replay to view returns, alpha, CRA compliance, and per-PM grades here.',
+      '큐레이션 & CIO 발굴 팀 프리셋 (': 'Curated & CIO-Discovered Team Presets (',
+      '· 동시 다중 팀 운용 지원)': '· Concurrent Multi-Team)',
+      '+ 전체 팀 프리셋 실시간 동시 시작': '+ Start All Team Presets Live',
+      '전체 팀 프리셋 일괄 비교 테스트': 'Compare All Team Presets',
+      '전체': 'All',
+      '버튼을 눌러 오늘의 시장·TFSA·펀드매니저 데일리 브리핑을 생성하세요.': "Click to generate today's Market, TFSA, and Fund Manager daily briefing.",
+      '검색 결과 없음 — 직접 티커를 입력해 추가할 수 있습니다.': 'No results found — enter a ticker symbol directly to add it.',
+      '성향별 팀을': 'Choose a style preset to',
+      '동시 운용 팀으로 여러 개 추가': 'run multiple teams concurrently',
+      '하거나 단독 팀으로 전환할 수 있습니다. 각 팀은 독립적인 예산·MDD·트레일링스탑 규정을 따르며 기존 AI 모델 설정은 유지됩니다.': 'or switch solo. Each team keeps independent budget, MDD, and trailing-stop rules while preserving AI models.',
+      '토큰을 발급하면 스마트폰(단축어/curl)에서 PIN 잠금 상태에서도 1회 요청으로 즉시 비상 종료할 수 있는 명령어가 표시됩니다. Tailscale HTTPS 접속 및 Telegram 알림의 \'🚨 비상 종료\' 버튼도 동일하게 작동합니다.': 'Issue a token to show single-tap emergency stop commands (iOS Shortcuts / curl) that bypass PIN lock cleanly.',
+      '연도별 스트레스 테스트': 'Yearly Stress Test',
+      '벤치마크 대비 알파': 'Alpha vs Benchmark',
+      '현재 총 평가액 (CAD)': 'Current Total Equity (CAD)',
+      '누적 총 손익 / 수익률': 'Total Cumulative P&L / Return',
+      '미실현 / 실현 손익 (CAD)': 'Unrealized / Realized P&L (CAD)',
+      '미실현 평가손익 (CAD)': 'Unrealized P&L (CAD)',
+      '투자 비중 vs 현금 비중': 'Invested vs Cash Allocation',
+      '최대 낙폭 (MDD)': 'Max Drawdown (MDD)',
+      '✕ 닫기': '✕ Close',
+      '현재 보유 중인 주식/ETF 포지션이 없습니다 (100% 현금 대기 상태).': 'No equity/ETF positions currently held (100% cash).',
+      '소속된 펀드매니저가 없습니다.': 'No subordinate fund managers in this team.',
+      '아직 체결된 매수/매도 내역이 없습니다.': 'No buy/sell trades executed yet.',
+      '아직 기록된 실투자 매매/심사 히스토리가 없습니다. 팀을 실행하면 내역이 표시됩니다.': 'No live trade or review history yet. Run a cycle to populate.',
+      'X-Ray: 보유 포지션 생성 시 숨은 팩터 노출도가 표시됩니다.': 'X-Ray: Hidden factor exposure appears once positions are opened.',
+      '거래 없음': 'No Trades',
+      '보유 종목 없음': 'No Holdings',
+      '완료된 모의투자 리포트가 없습니다.': 'No completed paper test reports yet.',
+      '아직 6단계 협의 기록이 없습니다.': 'No 6-stage desk consultation logs yet.',
+      '관심종목이 없습니다. 카드에서 ★ 관심추가를 눌러 목표가 알림을 설정하세요.': 'Watchlist empty. Click ★ Alert on any ticker card to set price alerts.',
+      '실제 돈·주문 큐와 완전히 분리된 샌드박스에서 여러 팀의 실시간 모의투자 세션을 동시에 실행하고 성과를 비교·학습할 수 있습니다.': 'Run concurrent sandboxed paper-trading sessions completely isolated from real cash and orders.',
+      '아직 생성된 팀 인스턴스가 없습니다. 위 팀 프리셋에서 "+ 동시 운용 추가" 또는 "단독 전환"을 눌러 여러 팀을 병행 운용해 보세요.': 'No active team instances yet. Click "+ Add Concurrent Team" or "Switch Solo" on a preset above.',
+      'Wealthsimple 로그인 열기 ↗': 'Open Wealthsimple Login ↗',
+      'WS 미지원': 'WS Unsupported',
+      '최종 승인': 'Final Approval',
+      '호재': 'Bullish',
+      '악재': 'Bearish',
+      '전량 청산': 'Fully Closed',
+      '웹 대시보드': 'Web Dashboard',
+      '키 저장됨': 'Key Saved',
+      '현금 100% (보유 종목 없음)': '100% Cash (No Holdings)',
+      '현금 100%': '100% Cash',
+      '현재 동시 운용 중인 팀': 'Currently Active Teams',
+      '큐레이션 팀 프리셋': 'Curated Team Presets',
+      '없음': 'None',
+      '정규장만': 'Market Hours Only',
+      '아직 실행 안 됨': 'Not Run Yet',
+      '고속검증': 'Fast Replay',
+      '실시간': 'Live',
+      '시작': 'Start',
+      '최근': 'Latest',
+      '집행됨': 'Executed',
+      '차단됨': 'Blocked',
+      '운용 인원 / 금일 거래': 'Active PMs / Daily Trades',
+      '대시보드 수동 해제': 'Dashboard Manual Release',
+      '모바일 원격 비상 종료': 'Mobile Remote Emergency Stop',
+      '분기배당': 'Quarterly',
+      '월배당': 'Monthly',
+      'Chief CIO (대장 에이전트)': 'Chief CIO (Lead Agent)',
+      'USD/CAD 환율': 'USD/CAD FX Rate',
+      'CAD TFSA 절세최적화형 (CAD Optimizer)': 'CAD TFSA Tax-Optimized (CAD Optimizer)',
+      '가치·역발상형 (Value Contrarian)': 'Value Contrarian',
+      '공격적 성장형 (Aggressive)': 'Aggressive Growth',
+      '균형형 (Balanced)': 'Balanced',
+      '모멘텀 추세추종형 (Momentum Trend)': 'Momentum Trend',
+      '방어·헤지형 (Defensive Hedge)': 'Defensive Hedge',
+      '배당·인컴 추구형 (Income & Dividend)': 'Income & Dividend',
+      '안정형 (Conservative)': 'Conservative',
+      '다수 섹터 동반 강세': 'Broad multi-sector strength',
+      '중립 균형 국면: TFSA 분산 적립 및 CRA 비데이트레이딩 원칙 준수 운용': 'Neutral balanced regime: TFSA diversified DCA with CRA non-day-trading compliance',
+      'base_available_room_cad는 연초(1월 1일) 기준 기여 가능 한도이며, 당해 인출액은 익년 1월 1일에 복원됩니다.': 'base_available_room_cad is the Jan 1 contribution limit; current-year withdrawals are restored on Jan 1 next year.',
+      'CASH.TO 및 저변동 배당 ETF 위주로 포트폴리오 하방 변동성 완충': 'Buffer portfolio downside with CASH.TO and low-volatility dividend ETFs',
+      'NVDA, QQQM, MSFT, SHOP.TO 등 고성장 모멘텀 종목 집중': 'Focus on high-growth momentum leaders like NVDA, QQQM, MSFT, SHOP.TO',
+      'VFV.TO, XEQT.TO, ZEB.TO 등 환전수수료 0% CAD 상장 자산만 편입': 'Hold only 0% FX-fee CAD-listed assets such as VFV.TO, XEQT.TO, ZEB.TO',
+      'XEQT.TO, VFV.TO 코어에 CASH.TO, ZEB.TO로 변동성 억제': 'Pair XEQT.TO & VFV.TO core with CASH.TO & ZEB.TO to dampen volatility',
+      'XEQT.TO, VFV.TO, CASH.TO 중심의 저비용 CAD 분산 운용': 'Low-cost CAD diversified allocation centered on XEQT.TO, VFV.TO, CASH.TO',
+      'ZEB.TO, XEI.TO, RY.TO 등 비과세 CAD 배당 자산 선호': 'Prefer tax-free CAD dividend assets like ZEB.TO, XEI.TO, RY.TO',
+      '강세 섹터와 기술적 모멘텀 상위 종목을 추적하되 CRA 최소 보유기간 준수': 'Track strong sectors and top technical momentum while respecting CRA min hold period',
+      '과매도 우량 배당/금융주 및 저밸류 자산 중심의 역발상 분할 매집': 'Contrarian scale-in on oversold quality dividend, financial, and value assets',
+      '시장 국면(BREAKOUT/DEFENSIVE)에 맞춰 성장과 방어 비중을 균형 조정': 'Balance growth and defense weights dynamically across BREAKOUT/DEFENSIVE regimes',
+      'CAD로 거래되는 미국 빅테크 CDR과 캐나다 절세 코어를 결합해 Wealthsimple 1.5% 환전수수료 없이 성장주를 편입합니다.': 'Combines CAD-traded US Big Tech CDRs with Canadian tax-efficient core assets, avoiding Wealthsimple 1.5% FX fees.',
+      'RISK-OFF 시 CASH.TO·저베타 방어 자산 비중 자동 확대': 'Auto-expands CASH.TO and low-beta defensive assets during RISK-OFF regimes',
+      'TFSA 절세 최적화·캐나다 고배당·안정 코어 3인 구성. CAD 상장 ETF와 CDR을 우선 편입해 비과세 복리 및 월배당 현금흐름을 극대화합니다.': '3-PM TFSA tax optimizer, Canadian high-dividend, and conservative core squad maximizing tax-free monthly cashflow via CAD ETFs & CDRs.',
+      '강세 섹터·기술적 추세 상위 종목 집중 추적': 'Focused tracking of leading sectors and top technical uptrends',
+      '고모멘텀·AI/테크 성장주 중심의 적극적 수익 추구': 'Aggressive return pursuit centered on high-momentum AI & tech growth leaders',
+      '고배당 CAD ETF·은행주 중심 현금흐름 극대화(원천징수 최소화)': 'Maximize cashflow via high-yield CAD ETFs & banks (minimizing withholding tax)',
+      '공격 성장·모멘텀 추세·미국/글로벌 균형 매니저 조합으로 AI/반도체 및 고성장 주도주 초과수익을 노립니다.': 'Aggressive growth, momentum breakout, and US/global balanced PMs targeting alpha in AI, semis, and high-growth leaders.',
+      '글로벌 인덱스 ETF 코어 + 우량 배당/성장주 균형 배분': 'Global index ETF core balanced with quality dividend and growth equities',
+      '북미 공격 성장·모멘텀 추세·역발상 가치 3인 공격 편대 + 대장 유연(FLEXIBLE) 승인. 높은 변동성과 원금 손실 가능성을 감수하고 최대 초과수익(Alpha)을 추구합니다.': '3-PM offensive squad (NA Growth, Momentum Breakout, Value Contrarian) with FLEXIBLE CIO oversight pursuing maximum alpha.',
+      '안전자산 코어·캐나다 배당·디펜시브 헷지 3인 체제 + 대장 CIO 엄격(STRICT) 통제. 원금 보장이 최우선이며 급락 시 자동 현금화 및 최소 드로우다운 한도를 적용합니다.': '3-PM capital preservation squad under STRICT CIO oversight with auto crash-to-cash and tight drawdown caps.',
+      '안전자산 헷지와 초성장·모멘텀을 양극단으로 배치하고 글로벌 올웨더가 중심을 잡는 4인 바벨 전략 팀. 어떤 시장 국면에서도 생존과 수익 기회를 동시에 추구합니다.': '4-PM Barbell strategy pairing safe-asset hedges with hyper-growth momentum around a global all-weather core.',
+      '연 4~5%대 캐나다 배당 ETF와 우량 가치주를 결합해 TFSA 비과세 복리 현금흐름을 극대화합니다.': 'Combines 4–5% Canadian dividend ETFs with quality value stocks to maximize TFSA tax-free compounding cashflow.',
+      '원금 방어와 저변동성 ETF·현금성 펀드 우선, 하락장 비중 축소': 'Prioritize principal protection, low-vol ETFs, and T-bill funds with bear-market de-risking',
+      '전천후 코어·캐나다 배당·글로벌 올웨더·가치 역발상 4인 균형 체제. 원금을 크게 잃지 않는 선에서 배당과 인덱스 성장 수익을 안정적으로 누적합니다.': '4-PM balanced squad steadily compounding dividend income and index growth while capping downside risk.',
+      '펀더멘털 대비 저평가·과매도 우량주 분할 매집': 'Scale into fundamentally undervalued and oversold quality equities',
+      '환전수수료 0% 및 미국 배당 원천징수 없는 CAD 상장 티커 집중': 'Focus on CAD-listed tickers with 0% FX fee and zero US dividend withholding tax',
+      'BoC 통화정책 완화 기조와 견조한 배당 수익률 유입': 'BoC policy easing stance and resilient dividend yield inflows',
+      '기준금리 변화에 따른 현금성 자산 수익률 점진 조정': 'Gradual cash-fund yield adjustment alongside policy rate shifts',
+      '데이터센터 AI 인프라 투자 지속 및 대형 기술주 실적 가시성': 'Sustained AI data-center capex and mega-cap tech earnings visibility',
+      '유가 등락 속 배당 방어 수요 유지': 'Resilient dividend defense demand amid oil price volatility',
+      '적립식 인덱스 ETF 자금 순유입 지속': 'Steady systematic DCA inflows into core index ETFs',
+      'TFSA 비과세 월분배 수령을 위한 보유 기준일 확인': 'Verify record date to capture tax-free TFSA monthly distribution',
+      'USD/CAD 환율 및 북미 증시 위험선호(RISK-ON/OFF) 방향 결정': 'Key catalyst for USD/CAD FX and North American RISK-ON/OFF appetite',
+      '금리 인하 시 은행·배당 ETF 강세, CASH.TO 분배율 점진 하락 가능': 'Rate cuts support banks & dividend ETFs while CASH.TO yield gradually moderates',
+      '대손충당금 및 배당 인상 여부 주목': 'Watch credit loss provisions and dividend hike announcements',
+      '실적 발표 전후 내재 변동성 상승으로 분할 접근 권장': 'Elevated implied volatility around earnings; stagger entries',
+      '인플레이션 서프라이즈 시 성장주·나스닥 단기 변동성 확대': 'Inflation surprises may trigger short-term volatility in growth stocks & Nasdaq',
+      '목표수익 실현': 'Target Profit Reached',
+      '트레일링 스탑': 'Trailing Stop',
+      '폭락 CRASH 현금화': 'CRASH Hedge to Cash',
+      'CAD 직거래 CDR + 저비용 US 인덱스 성장': 'Direct CAD CDRs + Low-Cost US Index Growth',
+      '글로벌 AI/반도체 돌파 추세 + 빅테크 모멘텀 편대': 'Global AI/Semis Breakout + Big Tech Momentum Squad',
+      '미국 원천징수 15% 회피 & 캐나다 현금흐름 극대화': 'Zero 15% US Withholding & Max Canadian Cashflow',
+      '원금 방어선 유지 + 글로벌 분산 성장': 'Principal Protection + Global Diversified Growth',
+      '원금 변동성 각오 · AI/모멘텀 집중 알파': 'High-Conviction AI & Momentum Concentrated Alpha',
+      '초보수 원금 보존 & 하락장 자동 방어': 'Ultra-Conservative Preservation & Auto Crash Defense',
+      '초보수 헷지 + 고성장 바벨(Barbell) 분산': 'Safe-Asset Hedge + High-Growth Barbell Diversification',
+      '캐나다 고배당 + 저평가 가치 + 코어 방어 현금흐름': 'Canadian High Yield + Deep Value + Defensive Core Cashflow',
+      'NVDA · QQQM · MSFT · SHOP.TO AI·빅테크 고성장 수익 추구': 'High-growth AI & Big Tech alpha across NVDA, QQQM, MSFT, SHOP.TO',
+      'XEQT.TO · VFV.TO · CASH.TO 저비용 글로벌 코어 분산 운용': 'Low-cost global core diversification with XEQT.TO, VFV.TO, CASH.TO',
+      'ZEB.TO · XEI.TO · RY.TO 비과세 캐나다 배당 현금흐름 특화': 'Tax-free Canadian dividend income focus via ZEB.TO, XEI.TO, RY.TO',
+      '글로벌 인덱스 ETF + 북미 우량 배당/성장주 사계절 분산 포트폴리오': 'All-weather portfolio blending global index ETFs with NA dividend & growth leaders',
+      '급락·고변동 국면에서 CASH.TO와 초우량 배당주로 원금을 수성': 'Defend capital during selloffs and high volatility with CASH.TO & blue-chip dividends',
+      '낮은 PER · 견고한 펀더멘털 대비 저평가 우량주 조정 시 분할 매집': 'Accumulate low-P/E, fundamentally strong blue chips on pullbacks',
+      '단기 과열(OVERHEAT) 국면에서 펀더멘털 대비 저평가 섹터로 순환 매수': 'Rotate from short-term OVERHEAT into fundamentally undervalued sectors',
+      '상승 돌파 초입에 분할 진입해 트레일링 스탑으로 추세 수익 극대화': 'Scale into early breakouts and ride trends with trailing stops',
+      '상승 돌파(Breakout) 추세 상위 종목 추적 및 트레일링 스탑 수익 관리': 'Track top Breakout momentum leaders with disciplined trailing-stop exits',
+      '연 4%+ 캐나다 은행·에너지·인프라 배당으로 비과세 월현금흐름 복리화': 'Compound tax-free monthly cashflow via 4%+ Canadian bank, energy & infra yields',
+      '초저비용 인덱스(70%) + 현금성/배당 방어(30%) 바벨 포트폴리오': 'Barbell split: 70% ultra-low-cost index core + 30% T-bill & dividend defense',
+      '하락·변동성 장세에서 CASH.TO 이자수익과 저베타 방어 자산 비중 확대': 'Expand CASH.TO yield and low-beta defensive exposure in downturns',
+      '환전수수료 1.5% 없이 TSX/Cboe Canada 상장 미국 빅테크 성장주 공략': 'Access US Big Tech growth via TSX/Cboe Canada listings without 1.5% FX fees',
+      '환전수수료 1.5%·미국 배당 원천징수 15% 완전 회피 CAD 전용 전략': 'CAD-only strategy eliminating both 1.5% FX fees and 15% US dividend withholding',
+      'NVIDIA (NVDA) 실적 및 데이터센터 가이던스': 'NVIDIA (NVDA) Earnings & Data-Center Guidance',
+      'Royal Bank of Canada (RY.TO) 분기 실적 발표': 'Royal Bank of Canada (RY.TO) Quarterly Earnings',
+      '미국 소비자물가지수(CPI) 발표': 'US Consumer Price Index (CPI) Release',
+      '미국 연준(FOMC) 금리 및 점도표 발표': 'US Fed (FOMC) Rate Decision & Dot Plot',
+      '캐나다 월배당 ETF 배당락일 (XEI.TO / CASH.TO)': 'Canada Monthly ETF Ex-Dividend Date (XEI.TO / CASH.TO)',
+      '캐나다 중앙은행(BoC) 기준금리 결정': 'Bank of Canada (BoC) Policy Rate Decision',
+      '파일 선택': 'Choose File',
+      '선택된 파일 없음': 'No file chosen',
+      '모든 펀드매니저·실거래·주문 실행이 즉시 차단되었습니다.': 'All fund managers, live trading, and order execution have been immediately halted.',
+      '손절 리스크 관리': 'Stop-Loss Risk Management',
+      'AI 데이터센터 대규모 설비투자(CapEx) 증가로 단기 마진 압박 우려': 'Short-term margin pressure from massive AI data-center CapEx',
+      'BoC 기준금리 인하 시 월 분배금 수익률 점진적 하락': 'Monthly distribution yield gradually declines if BoC cuts rates',
+      'TFSA 내 미국 배당금 15% 원천징수세는 ETF 내부에서 차감(환급 불가)': '15% US dividend withholding tax is deducted inside the ETF (non-recoverable in TFSA)',
+      'USD 거래 환전 비용(1.5%) 및 배당금 15% 미국 원천징수 적용': '1.5% USD FX fee and 15% US dividend withholding tax apply',
+      'USD 매수 시 Wealthsimple 1.5% 환전 수수료(USD 계좌 없을 경우) 발생': '1.5% Wealthsimple FX fee applies on USD buys without a USD account',
+      'Wealthsimple USD 계좌 미보유 시 1.5% 환전 수수료 발생 및 높은 변동성': 'High volatility plus 1.5% FX fee without a Wealthsimple USD account',
+      '개별 섹터·시장 변동성 및 TFSA 장기 보유 원칙 점검 필요': 'Monitor sector/market volatility and adhere to TFSA long-term holding rules',
+      '고금리 장기화 시 배당주 상대 매력도 약화 가능성': 'Higher-for-longer rates may reduce relative appeal of dividend stocks',
+      '금융 단일 섹터 집중으로 성장주 강세장에서 상대 수익률 둔화 가능': 'Single-sector financials concentration may lag during growth rallies',
+      '높은 PER 밸류에이션으로 금리 반등 또는 가이던스 둔화 시 급락 위험': 'High P/E multiple creates sharp pullback risk on rising rates or softer guidance',
+      '높은 변동성으로 보수적 TFSA 계좌에는 비중 조절 필수': 'High volatility requires strict position sizing in conservative TFSA accounts',
+      '단기 주가 52주 신고가 부근 도달에 따른 차익실현 매물 출회 가능': 'Near 52-week highs; potential short-term profit-taking pressure',
+      '미국 상장 ETF 배당금 15% 원천징수세 적용': '15% US withholding tax applies to US-listed ETF dividends',
+      '미국·해외 기초자산 배당에 대한 내부 외국납부세액 일부 발생': 'Partial internal foreign withholding tax on underlying US/international dividends',
+      '빅테크 상위 종목 집중도 심화에 따른 밸류에이션 부담': 'Valuation risk from high concentration in top mega-cap tech holdings',
+      '빅테크 자체 칩(ASIC) 개발 경쟁 및 수출 규제 리스크': 'Competition from Big Tech custom ASICs and export restriction risks',
+      '원유·천연가스 가격 변동성에 따른 에너지 섹터 실적 민감도': 'Energy sector earnings sensitivity to crude oil and natural gas price swings',
+      '인플레이션 및 주식 강세장에서 자본 차익 기회 제한': 'Limited capital appreciation upside during inflation or strong equity rallies',
+      '전통 은행 계열 뮤추얼펀드(FundSERV)로 Wealthsimple 직접 거래 미지원(대신 VFV.TO 권장)': 'Bank mutual fund (FundSERV) not supported on Wealthsimple (use VFV.TO instead)',
+      '주식 100% 비중으로 글로벌 증시 조정 시 단기 낙폭 확대 가능': '100% equity allocation may experience deeper short-term drawdowns in global pullbacks',
+      '캐나다 가계 부채 및 모기지 갱신 리스크에 따른 대손충당금 확대 우려': 'Risk of higher credit loss provisions from Canadian household debt and mortgage renewals',
+      '캐나다 부동산·상업용 모기지 연체율 상승 리스크': 'Risk of rising Canadian real estate and commercial mortgage delinquencies',
+      'AAA 신용등급과 견조한 영업현금흐름을 갖춘 핵심 우량주': 'AAA-rated core blue chip with resilient operating cash flow',
+      'Azure 클라우드 성장 및 엔터프라이즈 Copilot 구독 수익 확대': 'Azure cloud growth and expanding enterprise Copilot subscription revenue',
+      'CAD 상장·CAD 배당으로 환전 수수료 및 해외 원천징수세 제로': 'CAD-listed with CAD dividends: 0% FX fee and zero foreign withholding tax',
+      'CAD 시중은행 예치 구조로 원금 변동 리스크 극소화': 'Major Canadian bank deposit structure minimizes principal volatility',
+      'MER 0.09% 업계 최저 수준 비용 및 TSX 상장 CAD 거래로 환전 수수료 절감': 'Ultra-low 0.09% MER and TSX CAD listing eliminate FX fees',
+      'QQQ 대비 낮은 보수(0.15%)로 미국 나스닥100 혁신 기업 장기 보유 적합': 'Lower 0.15% fee than QQQ, ideal for long-term Nasdaq-100 growth exposure',
+      'TFSA 내 대기 현금 파킹에 최적화된 초저변동성 월분배 현금성 펀드': 'Ultra-low-volatility monthly-pay cash ETF ideal for parking TFSA idle cash',
+      'TSX 상장 CAD 주식으로 환전 수수료 없이 고성장 테크 익스포저 확보': 'TSX-listed CAD stock providing high-growth tech exposure with 0% FX fee',
+      'USD/CAD 강세 구간에서 비환헤지 환노출 방어 효과': 'Unhedged USD exposure provides a tailwind when USD strengthens vs CAD',
+      'Wealthsimple CAD 거래 시 환전 수수료(1.5%) 없이 적립식 매수 가능': 'Zero 1.5% FX fee on Wealthsimple CAD trades, ideal for systematic DCA',
+      '글로벌 선진국·신흥국 주식 9,000여 종목에 CAD 단일 티커로 초분산 투자': 'All-in-one CAD ticker diversifying across ~9,000 global developed & emerging stocks',
+      '글로벌 이커머스 거래액(GMV) 및 B2B 엔터프라이즈 고객 유입 가속': 'Accelerating global e-commerce GMV and B2B enterprise merchant adoption',
+      '꾸준한 배당 성장 이력과 TFSA 비과세 복리 수혜': 'Consistent dividend growth history with tax-free TFSA compounding',
+      '낮은 배당수익률(0.58%)로 TFSA 내 자본 이득 비과세 극대화 전략과 부합': 'Low 0.58% dividend yield aligns with maximizing tax-free capital gains in TFSA',
+      '낮은 베타(0.81)로 변동성 장세에서 방어적 완충 역할': 'Low beta (0.81) provides defensive cushioning in volatile markets',
+      '물류 사업 매각 이후 잉여현금흐름(FCF) 마진 구조적 개선': 'Structural free cash flow (FCF) margin expansion following logistics divestiture',
+      '미국 대형 우량주(S&P 500) 기업 이익 성장세 및 AI 생산성 수혜': 'S&P 500 earnings growth supported by AI-driven productivity gains',
+      '배당수익률이 0.03%로 극히 낮아 TFSA 내 미국 배당 원천징수 손실 미미': 'Minimal 0.03% dividend yield makes US TFSA withholding drag negligible',
+      '연 보수(MER) 0.20%의 저비용 장기 복리 구조 및 리밸런싱 자동화': 'Low 0.20% MER with automated rebalancing for long-term compounding',
+      '월배당(5%대) 캐나다 에너지·유틸리티·금융 우량주로 TFSA 현금흐름 극대화': 'Monthly ~5% yield from Canadian energy, utilities & financials for TFSA cashflow',
+      '저비용 미국 S&P 500 인덱스 펀드 트랙레코드 보유': 'Established low-cost US S&P 500 index fund track record',
+      '차세대 AI GPU(Blackwell/Rubin) 데이터센터 수요 지속 및 CUDA 생태계 해자': 'Sustained Blackwell/Rubin AI GPU data-center demand and CUDA software moat',
+      '캐나다 6대 대형 은행 동일가중 분산 및 4%대 세금 면제(TFSA) 배당 수익': 'Equal-weight Big 6 Canadian banks with ~4% tax-free TFSA dividend yield',
+      '캐나다 상장 CAD 배당으로 15% 미국 원천징수세 부담 없음': 'Canadian-listed CAD dividends free from 15% US withholding tax',
+      '캐나다 시가총액 1위 은행의 탄탄한 자본비율(CET1) 및 HSBC 캐나다 인수 시너지': "Canada's largest bank by market cap with strong CET1 ratio and HSBC Canada synergies",
+      '캐나다 중앙은행(BoC) 금리 완화 기조에 따른 순이자마진·대출 건전성 개선 기대': 'Expected net interest margin & credit quality support as BoC eases policy rates',
+    };
+
+    const I18N_PATTERNS = [
+      [/현재 북미 증시는 VIX ([\d.]+)pt 수준의 안정된 변동성 속에서 완만한 위험선호\(RISK-ON\) 흐름을 보이고 있습니다\. USD\/CAD 환율\(([\d.]+)\)을 고려해 Wealthsimple TFSA에서는 XEQT\.TO·VFV\.TO·ZEB\.TO 같은 CAD 상장 ETF를 코어로 두고, 미국 개별 성장주\(NVDA·MSFT\)는 환전 수수료\(1\.5%\)를 감안해 분할 접근하는 전략이 유리합니다\./g, 'North American markets show a steady RISK-ON tone with VIX at $1pt. Given USD/CAD at $2, anchor your Wealthsimple TFSA with CAD-listed ETFs (XEQT.TO, VFV.TO, ZEB.TO) and stagger US growth entries (NVDA, MSFT) to offset the 1.5% FX fee.'],
+      [/변동성 지수\(VIX ([\d.]+)pt\) 상승으로 위험회피\(RISK-OFF\) 국면입니다\. CASH\.TO 및 고배당 방어 자산 비중 확대와 단계적 분할 매수가 유효합니다\./g, 'Elevated volatility (VIX $1pt) signals a RISK-OFF regime. Favor higher CASH.TO and defensive dividend exposure with staged entries.'],
+      [/USD\/CAD 환율 및 북미 증시 위험선호\(RISK-ON\/OFF\) 방향 결정/g, 'Key catalyst for USD/CAD FX and North American RISK-ON/OFF appetite'],
+      [/USD\/CAD 환율/g, 'USD/CAD FX Rate'],
+      [/다수 섹터 동반 강세/g, 'Broad multi-sector strength'],
+      [/전 업종 동반 하락세/g, 'Broad sector-wide selloff'],
+      [/악재 뉴스 편중 \((\d+)%\)/g, 'Bearish news skew ($1%)'],
+      [/VIX 안정·하락 \(([\d.]+), ([+-]?[\d.]+%)\)/g, 'VIX calming/falling ($1, $2)'],
+      [/지수 강한 상승 돌파 \(평균 ([+-]?[\d.]+%)\)/g, 'Strong index breakout (avg $1)'],
+      [/지수 상승 탄력 양호 \(평균 ([+-]?[\d.]+%)\)/g, 'Healthy index upward momentum (avg $1)'],
+      [/중기 추세 약세\(시장 3M 평균 ([+-]?[\d.]+%), 고점 대비 (-[\d.]+%)\)로 단기 반등 돌파 제한/g, 'Weak medium-term trend (3M avg $1, $2 from high) capping breakout score'],
+      [/단기 지수 과열 급등 \(평균 ([+-]?[\d.]+%)\)/g, 'Short-term index overheat surge (avg $1)'],
+      [/종목 다수 52주 신고가·3개월 급등권 진입/g, 'Many symbols near 52W highs & 3M overextended'],
+      [/뉴스 센티멘트 극단적 낙관 편중/g, 'Extreme bullish news sentiment skew'],
+      [/VIX 극저점 안도감 \(([\d.]+)\)/g, 'Ultra-low VIX complacency ($1)'],
+      [/주요 거시·변동성 지표가 안정적 중립 범위입니다\./g, 'Key macro and volatility indicators are within a stable neutral range.'],
+      [/폭락 비상 경보: 위험자산 신규 매수 전면 동결\(CASH\.TO만 허용\) 및 방어적 현금화 권고/g, 'CRASH Alert: Freeze all new risk-asset buys (CASH.TO only) and rotate defensively to cash'],
+      [/하락 경계 모드: 위험자산 신규 매수 자제·CASH\.TO 대기 및 고변동 종목 부분 축소/g, 'Defensive Caution: Pause new risk buys, park in CASH.TO, and trim high-volatility holdings'],
+      [/단기 과열\(FOMO\) 경보: 추격 매수 비중 50% 축소 및 장기 보유분 부분 수익 잠금/g, 'Overheat (FOMO) Alert: Cut chase-buy sizing by 50% and lock partial profits on long-term holdings'],
+      [/상승 돌파\(Breakout\): 대기 현금 분할 투입 및 트레일링 스탑으로 추세 수익 유지/g, 'Breakout Regime: Deploy idle cash in tranches and ride trends with trailing stops'],
+      [/\[([^\]]+)\] 종합 추천도 ([\d.]+%) \(추세 (\d+) \/ 펀더멘털 (\d+) \/ 센티멘트 (\d+) \/ TFSA효율 (\d+)\)\. ([A-Z_]+) 장세에서 ([^.]+?) 섹터의 핵심 선택지이며,/g, '[$1] Overall Score $2 (Trend $3 / Fundamental $4 / Sentiment $5 / TFSA Eff $6). Core pick in $8 during $7 regime;'],
+      [/CAD 상장 종목으로 Wealthsimple 환전 수수료 없이 거래 가능합니다\./g, 'CAD-listed with 0% Wealthsimple FX fee.'],
+      [/USD 종목이므로 일반 계좌 매수 시 1\.5% 환전 수수료가 발생합니다\./g, 'USD-listed (1.5% FX fee applies without a USD account).'],
+      [/미국 배당 15% 원천징수세가 TFSA 내에서 적용됩니다\./g, '15% US dividend withholding tax applies inside TFSA.'],
+      [/고위험 3배 레버리지 ETF 상장 유동성 우수 종목 \(([^)]+)\)/g, 'High-risk 3x leveraged liquid ETF ($1)'],
+      [/2배 레버리지 ETF 상장 유동성 우수 종목 \(([^)]+)\)/g, '2x leveraged liquid ETF ($1)'],
+      [/Yahoo 실시간 마켓 스크리너 발굴 상장 유동성 우수 종목 \(([^)]+)\)/g, 'Liquid equity discovered via live Yahoo Market Screener ($1)'],
+      [/Wealthsimple TFSA 유니버스 상장 유동성 우수 종목 \(([^)]+)\)/g, 'Liquid ticker in Wealthsimple TFSA universe ($1)'],
+      [/Cboe Canada 상장 ([^—]+) — Wealthsimple CAD 0% 환전수수료 거래 가능/g, 'Cboe Canada-listed $1 — 0% FX fee in CAD on Wealthsimple'],
+      [/Cboe Canada 상장 ([^—]+) — CAD 거래 가능/g, 'Cboe Canada-listed $1 — tradeable in CAD'],
+      [/TSX 상장 ([^—]+) — 1\.5% 환전수수료 절감/g, 'TSX-listed $1 — saves 1.5% FX fee'],
+      [/모의투자 검증 지표가 실전 투입 기준\(75점\+ · 플러스 수익률 · 승률 40%\+\)을 모두 충족합니다\. 초기엔 HUMAN_FINAL_GATE\(사용자 최종 승인\)로 소액 투입을 권장합니다\./g, 'Paper trading metrics meet all live readiness criteria (75+ pts · positive return · 40%+ win rate). Start with a small allocation under HUMAN_FINAL_GATE (manual final approval).'],
+      [/하락장 방어\(벤치마크 대비 알파 ([+-]?[\d.]+%)\)는 우수했으나 누적 수익률\(([+-]?[\d.]+%)\)이 마이너스입니다\. 180~250거래일\(상승장 포함\) 추가 검증 후 투입하세요\./g, 'Bear-market defense (alpha $1 vs benchmark) was strong, but cumulative return ($2) is negative. Validate over 180–250 trading days (including bull markets) before deploying live capital.'],
+      [/수익률\/샤프\/승률 지표가 실전 투입 기준에 미달해 추가 검증·파라미터 조정을 권장합니다\./g, 'Return, Sharpe, or win-rate metrics are below live readiness thresholds. Further validation and parameter tuning are recommended.'],
+      [/실전 자금 투입 보류 권고: 리스크 파라미터\(손절 한도, 최소 추천도, 하락장 방어 기준\)를 보수적으로 재조정하세요\./g, 'Hold off on live capital deployment: tighten risk parameters (stop-loss limit, minimum recommendation score, bear-market defense).'],
+      [/벤치마크\(([^)]+)\) 대비 알파가 ([+-]?[\d.]+%)입니다\. XEQT\/VFV 코어 ETF 비중 확대를 고려하세요\./g, 'Alpha vs benchmark ($1) is $2. Consider increasing core ETF weight (XEQT/VFV).'],
+      [/현재 VIX ([\d.]+)pt로 거시 지표 혼조세 속 중립\(NEUTRAL\) 장세가 이어지고 있습니다\. 배당 ETF\(ZEB\.TO·XEI\.TO\)와 코어 인덱스\(XEQT\.TO\) 중심의 균형 비중 유지를 권장합니다\./g, 'VIX at $1pt signals a NEUTRAL regime amid mixed macro indicators. Maintain balanced allocation across dividend ETFs (ZEB.TO, XEI.TO) and core index (XEQT.TO).'],
+      [/시장 판세\(([^)]+)\) 및 (\d+)개? 종목 추천도 갱신 완료/g, 'Updated market regime ($1) and $2 symbol scores'],
+      [/52주 고점 대비 평균 낙폭 ([+-]?[\d.]+%)/g, 'Avg drawdown from 52W high: $1'],
+      [/연속 반려 이상 행동 감지: 대장 반려 (\d+)회 누적 \(한도 (\d+)회\)/g, 'Consecutive rejection anomaly: $1 CIO rejections (limit $2)'],
+      [/정기 평가 시 시장 국면\(([^)]+)\) 대응을 위해 CIO가 신규 팀 프리셋 자동 발굴 \(CAD 직거래 CDR \+ 저비용 US 인덱스 성장\)/g, 'Auto-discovered new team preset by CIO for $1 regime (Direct CAD CDRs + Low-Cost US Index Growth)'],
+      [/정기 평가 시 시장 국면\(([^)]+)\) 대응을 위해 CIO가 신규 팀 프리셋 자동 발굴 \(글로벌 AI\/반도체 돌파 추세 \+ 빅테크 모멘텀 편대\)/g, 'Auto-discovered new team preset by CIO for $1 regime (Global AI/Semis Breakout + Big Tech Momentum Squad)'],
+      [/정기 평가 시 시장 국면\(([^)]+)\) 대응을 위해 CIO가 신규 팀 프리셋 자동 발굴 \(캐나다 고배당 \+ 저평가 가치 \+ 코어 방어 현금흐름\)/g, 'Auto-discovered new team preset by CIO for $1 regime (Canadian High Yield + Deep Value + Defensive Core Cashflow)'],
+      [/정기 평가 시 시장 국면\(([^)]+)\) 대응을 위해 CIO가 자동 발굴 \(상승 돌파 초입에 분할 진입해 트레일링 스탑으로 추세 수익 극대화\)/g, 'Auto-discovered by CIO for $1 regime (Scale into early breakouts and ride trends with trailing stops)'],
+      [/정기 평가 시 시장 국면\(([^)]+)\) 대응을 위해 CIO가 자동 발굴 \(초저비용 인덱스\(70%\) \+ 현금성\/배당 방어\(30%\) 바벨 포트폴리오\)/g, 'Auto-discovered by CIO for $1 regime (Barbell split: 70% ultra-low-cost index core + 30% T-bill & dividend defense)'],
+      [/정기 평가 시 시장 국면\(([^)]+)\) 대응을 위해 CIO가 자동 발굴 \(급락·고변동 국면에서 CASH\.TO와 초우량 배당주로 원금을 수성\)/g, 'Auto-discovered by CIO for $1 regime (Defend capital during selloffs and high volatility with CASH.TO & blue-chip dividends)'],
+      [/정기 평가 시 시장 국면\(([^)]+)\) 대응을 위해 CIO가 자동 발굴 \(단기 과열\(OVERHEAT\) 국면에서 펀더멘털 대비 저평가 섹터로 순환 매수\)/g, 'Auto-discovered by CIO for $1 regime (Rotate from short-term OVERHEAT into fundamentally undervalued sectors)'],
+      [/정기 평가 시 시장 국면\(([^)]+)\) 대응을 위해 CIO가 자동 발굴 \(연 4%\+ 캐나다 은행·에너지·인프라 배당으로 비과세 월현금흐름 복리화\)/g, 'Auto-discovered by CIO for $1 regime (Compound tax-free monthly cashflow via 4%+ Canadian bank, energy & infra yields)'],
+      [/정기 평가 시 시장 국면\(([^)]+)\) 대응을 위해 CIO가 자동 발굴 \(환전수수료 1\.5% 없이 TSX\/Cboe Canada 상장 미국 빅테크 성장주 공략\)/g, 'Auto-discovered by CIO for $1 regime (Access US Big Tech growth via TSX/Cboe Canada listings without 1.5% FX fees)'],
+      [/정기 평가 시 시장 국면\(([^)]+)\) 대응을 위해 CIO가 신규 팀 프리셋 자동 발굴/g, 'Auto-discovered new team preset by CIO for $1 regime during periodic review'],
+      [/정기 평가 시 시장 국면\(([^)]+)\) 대응을 위해 CIO가 자동 발굴/g, 'Auto-discovered by CIO for $1 regime during periodic review'],
+      [/성향\(([^)]+)\) 보정 추천도 ([\d.]+%) · 국면 ([A-Z_]+) 기준에 따라 (\S+) (BUY|SELL) (\d+)주를 요청합니다\./g, 'Requesting $5 $6 sh of $4 ($1 adjusted score $2 · $3 regime).'],
+      [/급등 부분 익절 예외\(평가수익 ([+-]?[\d.]+%), (\d+%) 분할 매도\) 기준에 따라 (\S+) (BUY|SELL) (\d+)주를 요청합니다\./g, 'Requesting $4 $5 sh of $3 (surge partial take-profit: $1 gain, $2 trim).'],
+      [/\(기본 추천도 ([\d.]+%), CRA 비데이트레이딩 원칙·국면 ([A-Z_]+), 가용 현금 ([\d,.]+) CAD\)/g, '(Base score $1, CRA non-day-trading · $2 regime, available cash $3 CAD)'],
+      [/스윙 분할매수\(추천 ([\d.]+%), 국면 ([A-Z_]+)\)/g, 'Swing DCA Buy (Score $1, Regime $2)'],
+      [/모의투자 대장 자동 해고 교체 \(수익률 ([+-]?[\d.]+%), 상태 ([A-Z_]+)\)/g, 'Paper Lab CIO Auto-Replacement (Return $1, Status $2)'],
+      [/(\d+)개 모델/g, '$1 Models'],
+      [/개 모델/g, ' Models'],
+      [/\) 대비/g, ') vs'],
+      [/AI[·•\-]반도체 집중 알파 팀/g, 'AI & Semiconductor Alpha Team'],
+      [/전량 청산/g, 'Fully Closed'],
+      [/큐레이션 & CIO 발굴 팀 프리셋 \((.*?) · 동시 다중 팀 운용 지원\)/g, 'Curated & CIO-Discovered Team Presets ($1 · Concurrent Multi-Team)'],
+      [/(\d+)~(\d+) \((\d+)년\) 연도별 스트레스 테스트 — /g, '$1–$2 ($3y) Yearly Stress Test — '],
+      [/연도별 스트레스 테스트/g, 'Yearly Stress Test'],
+      [/실시간 수익률 추이 \((.*?) 대비\)/g, 'Live Equity Curve (vs $1)'],
+      [/권장 현금 비중:/g, 'Target Cash:'],
+      [/최근 국면:/g, 'Latest Phase:'],
+      [/CRA TFSA 비데이트레이딩 준수 \(총 (\d+)건 거래, 조기 단타 매도 (\d+)건\)/g, 'CRA TFSA Anti-Daytrading Compliant ($1 total trades, $2 early sells)'],
+      [/주의: 최소 보유일\((\d+)일\) 미만 비긴급 매도 (\d+)건 발생/g, 'Caution: $2 non-emergency early sells (< $1d min hold)'],
+      [/최우수 성과 티커: ([^\s(]+) \(평균 ([+-]?\d+(?:\.\d+)?)% → 스코어 ([+-]?\d+(?:\.\d+)?)점 학습\)/g, 'Top Performer: $1 (Avg $2% → Score $3 pts learned)'],
+      [/부진 유의 티커: ([^\s(]+) \(평균 ([+-]?\d+(?:\.\d+)?)% → 선별 기준 강화\)/g, 'Underperformer Watch: $1 (Avg $2% → Stricter Filter)'],
+      [/최고 성과 PM 성향:/g, 'Top PM Style:'],
+      [/낙폭 통제 우수 \(최대낙폭 ([^)]+)\)/g, 'Strong Drawdown Control (Max DD $1)'],
+      [/세션 최대낙폭 ([^ ]+) 기록 → DEFENSIVE 현금 비중 상향 권장/g, 'Session Max DD $1 → Recommend higher DEFENSIVE cash'],
+      [/팀 투자 종목별 상세 \((\d+)종목\)/g, 'Team Holdings Breakdown ($1 Symbols)'],
+      [/가상 체결 내역 보기 \(최근 (\d+)건 \/ 총 (\d+)건\)/g, 'View Simulated Trades (Latest $1 / $2 Total)'],
+      [/수익률 차트는 2개 사이클 이상 진행되면 자동으로 표시됩니다\. \(현재 (\d+)개 스냅샷\)/g, 'Equity chart renders after 2+ cycles (currently $1 snapshots).'],
+      [/\(청산\)/g, '(Closed)'],
+      [/\(실시간\)/g, '(Live)'],
+      [/\(고속검증\)/g, '(Fast Replay)'],
+      [/팀 비교검증/g, 'Team Comparison'],
+      [/총 평가자산: ([^·]+) \(현금 ([^)]+)\) ·/g, 'Total Equity: $1 (Cash $2) ·'],
+      [/CAD 자산:/g, 'CAD Assets:'],
+      [/USD 자산\(CAD환산\):/g, 'USD Assets (in CAD):'],
+      [/금년 잔여 한도:/g, 'Remaining Room This Year:'],
+      [/CRA 초과 페널티: 월/g, 'CRA Excess Penalty: Monthly'],
+      [/내년 1월1일 복원 예정:/g, 'Restored Next Jan 1:'],
+      [/내 포트폴리오 \(/g, 'My Portfolio ('],
+      [/몬테카를로 P10\/P50\/P90:/g, 'Monte Carlo P10/P50/P90:'],
+      [/\(손실확률 /g, '(Loss Prob '],
+      [/소르티노:/g, 'Sortino:'],
+      [/최대낙폭\(MDD\):/g, 'Max Drawdown (MDD):'],
+      [/연 순배당:/g, 'Net Annual Div:'],
+      [/\(월 \$/g, '(Monthly $'],
+      [/순 배당률:/g, 'Net Yield:'],
+      [/미국 원천징수 손실\(15%\):/g, 'US 15% Withholding Drag:'],
+      [/5년 DRIP 예상자산:/g, '5Y DRIP Projected:'],
+      [/초기\(할당\) 자본/g, 'Initial Capital'],
+      [/확정 실현손익:/g, 'Realized P&L:'],
+      [/보유 (\d+)개 종목 평가손익 합계/g, 'Unrealized P&L across $1 holdings'],
+      [/● 팀 평가액 \(/g, '● Team Equity ('],
+      [/-- 비교 벤치마크 /g, '-- Benchmark '],
+      [/투자 비중/g, 'Invested Weight'],
+      [/현금 비중/g, 'Cash Weight'],
+      [/투자 (\d+(?:\.\d+)?)% · 현금 (\d+(?:\.\d+)?)%/g, 'Invested $1% · Cash $2%'],
+      [/투자 ([^\s/]+) \/ 현금 /g, 'Invested $1 / Cash '],
+      [/\[운용 중\]/g, '[Active]'],
+      [/활성 PM ·/g, 'Active PMs ·'],
+      [/MDD한도/g, 'MDD Cap'],
+      [/최소보유/g, 'Min Hold'],
+      [/에이전트 편집:/g, 'Edit Agent:'],
+      [/평가총액:/g, 'Total Equity:'],
+      [/발굴 사유:/g, 'Discovery Rationale:'],
+      [/발굴:/g, 'Discovered:'],
+      [/중지 사유:/g, 'Suspension Reason:'],
+      [/대안:/g, 'Alt:'],
+      [/연관:/g, 'Related:'],
+      [/대장:/g, 'Chief CIO:'],
+      [/리스크:/g, 'Risk:'],
+      [/준법감시:/g, 'Compliance:'],
+      [/경로:/g, 'Source:'],
+      [/· 거래 (\d+) · 승률/g, '· Trades $1 · Win Rate'],
+      [/거래 (\d+)/g, 'Trades $1'],
+      [/승률 (\d+(?:\.\d+)?)%/g, 'Win Rate $1%'],
+      [/수익률:/g, 'Return:'],
+      [/수익률 /g, 'Return '],
+      [/알파:/g, 'Alpha:'],
+      [/알파 /g, 'Alpha '],
+      [/미실현 /g, 'Unrealized '],
+      [/총 \$/g, 'Total $'],
+      [/1월1일/g, 'Jan 1'],
+      [/정상 장세/g, 'Normal Market'],
+      [/닷컴버블 정점·하락/g, 'Dot-Com Peak & Drop'],
+      [/닷컴 침체·9\.11/g, 'Dot-Com Bust & 9/11'],
+      [/IT버블 저점/g, 'Tech Bubble Trough'],
+      [/침체 반등장/g, 'Post-Recession Rebound'],
+      [/서브프라임 전조/g, 'Subprime Early Stress'],
+      [/글로벌 금융위기/g, 'Global Financial Crisis'],
+      [/금융위기 대반등/g, 'Post-GFC Recovery'],
+      [/유럽 재정위기/g, 'Eurozone Debt Crisis'],
+      [/유가급락·중국쇼크/g, 'Oil Crash & China Shock'],
+      [/미중 무역갈등/g, 'US-China Trade War'],
+      [/코로나 폭락·반등/g, 'COVID Crash & Rebound'],
+      [/고금리·인플레 하락/g, 'High Rates & Inflation Bear'],
+      [/AI 반등장/g, 'AI Rebound'],
+      [/AI 강세장/g, 'AI Bull Market'],
+      [/관세·변동성 장세/g, 'Tariff & Volatility Regime'],
+      [/\(동기화 대기\)/g, '(Pending Sync)'],
+      [/모델 없음 \(/g, 'No Models ('],
+      [/벤치마크 대비 알파/g, 'Alpha vs Benchmark'],
+      [/시작: /g, 'Started: '],
+      [/종료: /g, 'Ended: '],
+      [/대장 중지 PM (\d+)명/g, '$1 PMs Suspended by CIO'],
+      [/\+ 전체 팀 프리셋\((\d+)개\) 실시간 동시 시작/g, '+ Start All $1 Team Presets Live'],
+      [/전체 팀 프리셋\((\d+)개\) 일괄 비교/g, 'Compare All $1 Team Presets'],
+      [/원금보장 안정형 팀/g, 'Capital Shield Team'],
+      [/밸런스형 팀/g, 'Balanced Core Team'],
+      [/TFSA 비과세 배당·절세 팀/g, 'TFSA Tax-Free Income Team'],
+      [/사계절 바벨·전천후 팀/g, 'All-Weather Barbell Team'],
+      [/고수익 추구형 팀/g, 'High Alpha Growth Team'],
+      [/AI·반도체 집중 알파 팀/g, 'AI & Semiconductor Alpha Team'],
+      [/북미 배당귀족 인컴 팀/g, 'North America Dividend Aristocrats Team'],
+      [/캐나다 CDR 환율제로 빅테크 팀/g, 'Canada CDR Zero-FX Big Tech Team'],
+      [/금리인하·채권·현금 방어 팀/g, 'Rate-Cut Bond & Cash Defense Team'],
+      [/변동성 돌파·트레일링 스윙 팀/g, 'Volatility Breakout Trailing Swing Team'],
+      [/코어 안정 매니저/g, 'Core Conservative PM'],
+      [/글로벌 올웨더 균형 매니저/g, 'Global All-Weather Balanced PM'],
+      [/북미 성장 추구 매니저/g, 'North America Growth PM'],
+      [/캐나다 배당 인컴 매니저/g, 'Canada Dividend Income PM'],
+      [/가치·역발상 저평가 매니저/g, 'Value & Contrarian PM'],
+      [/모멘텀·추세 돌파 매니저/g, 'Momentum Breakout PM'],
+      [/폭락 방어·현금헤지 매니저/g, 'Crash Defense & Cash Hedge PM'],
+      [/CAD TFSA 절세최적화 매니저/g, 'CAD TFSA Tax Optimizer PM'],
+      [/CAD 헤지·미국빅테크 CDR 매니저/g, 'CAD-Hedged US Big Tech CDR PM'],
+      [/과열 차익·저평가 순환 매니저/g, 'Overheat Rotation & Value PM'],
+      [/변동성 방패·국채현금 매니저/g, 'Volatility Shield T-Bill PM'],
+      [/알파 돌파·트레일링 매니저/g, 'Alpha Breakout Trailing PM'],
+      [/캐나다 배당귀족 복리 매니저/g, 'Canada Dividend Aristocrats PM'],
+      [/코어 바벨·위험조정 매니저/g, 'Core Barbell Risk-Adjusted PM'],
+      [/실시간 자동 업데이트 · /g, 'Live Auto-Sync · '],
+      [/오전 (\d{1,2}:\d{2}:\d{2})/g, '$1 AM'],
+      [/오후 (\d{1,2}:\d{2}:\d{2})/g, '$1 PM'],
+      [/\[정규장만\]/g, '[Market Hours]'],
+      [/\[24시간\]/g, '[24/7]'],
+      [/\[프리셋\] /g, '[Preset] '],
+      [/최근:/g, 'Last:'],
+      [/실시간 \(/g, 'Live ('],
+      [/기준 데이터 \(/g, 'Baseline ('],
+      [/활성 \(/g, 'Active ('],
+      [/정기 (\d+)/g, 'Regular $1'],
+      [/외 (\d+)/g, '+$1 more'],
+      [/TFSA 잔여 한도:/g, 'TFSA Room:'],
+      [/총 자산:/g, 'Total Equity:'],
+      [/시장 국면:/g, 'Regime:'],
+      [/국면:/g, 'Phase:'],
+      [/폭락 위험:/g, 'Crash Risk:'],
+      [/상승 돌파:/g, 'Breakout:'],
+      [/과열\(FOMO\):/g, 'Overheat (FOMO):'],
+      [/권장 현금 비중:/g, 'Target Cash:'],
+      [/감지 신호:/g, 'Signals:'],
+      [/CAD 대안:/g, 'CAD Alt:'],
+      [/가드레일:/g, 'Guardrail:'],
+      [/상태:/g, 'Status:'],
+      [/연결됨:/g, 'Connected:'],
+      [/실시간 진행 중 \((\d+)개 팀 동시 실행\)/g, 'Running Live ($1 Teams Concurrent)'],
+      [/체결 (\d+)건/g, '$1 Trades'],
+      [/보유:/g, 'Holdings:'],
+      [/총 (\d+)개 팀/g, '$1 Teams'],
+      [/(\d+)개 팀/g, '$1 Teams'],
+      [/팀 합산 운용자산:/g, 'Team Total Equity:'],
+      [/팀 수익률:/g, 'Team Return:'],
+      [/최대 집중 종목:/g, 'Top Holding:'],
+      [/팀 금일 거래:/g, 'Daily Trades:'],
+      [/CRA 30일 거래:/g, 'CRA 30D Trades:'],
+      [/ETF\/팩터 중복 X-Ray:/g, 'ETF/Factor Overlap X-Ray:'],
+      [/운용 중 (\d+)팀/g, '$1 Active'],
+      [/학습 세션:/g, 'Sessions Learned:'],
+      [/분석 거래\/포지션:/g, 'Trades/Positions Analyzed:'],
+      [/정기 자동학습:/g, 'Auto-Learn:'],
+      [/실시간 병행 모의투자/g, 'Live Concurrent Paper Trading'],
+      [/실시간 모의투자 테스트/g, 'Live Paper Trading Test'],
+      [/팀별 모의투자 성적 비교 순위/g, 'Paper Trading Team Rankings'],
+      [/매수 \/ 매도 체결 히스토리 \(총 (\d+)건 · 최신순\)/g, 'Executed Trades ($1 Total · Latest First)'],
+      [/실투자 매수 \/ 매도 및 6단계 심사 히스토리 \(최근 (\d+)건\)/g, 'Live Trades & 6-Stage Reviews (Latest $1)'],
+      [/현재 보유 상품 & 수량 \((\d+)개 종목 · 환율/g, 'Current Holdings ($1 Symbols · FX'],
+      [/소속 펀드매니저별 성과 \((\d+)명\)/g, 'Subordinate PM Performance ($1 Managers)'],
+      [/실시간 수익률 추이 \((.*?) 대비\)/g, 'Live Equity Curve (vs $1)'],
+      [/연평균 수익률:/g, 'Avg Annual Return:'],
+      [/연평균 알파:/g, 'Avg Alpha:'],
+      [/플러스 연도:/g, 'Positive Years:'],
+      [/벤치마크 초과:/g, 'Beat Benchmark:'],
+      [/역대 최악 MDD:/g, 'Worst Historical MDD:'],
+      [/복리 성장:/g, 'Compounded Multiple:'],
+      [/실전 적합도:/g, 'Readiness:'],
+      [/최고:/g, 'Best:'],
+      [/최악:/g, 'Worst:'],
+      [/알파\(/g, 'Alpha ('],
+      [/샤프:/g, 'Sharpe:'],
+      [/승률:/g, 'Win Rate:'],
+      [/예산:/g, 'Budget:'],
+      [/현금:/g, 'Cash:'],
+      [/수익:/g, 'Return:'],
+      [/낙폭:/g, 'Drawdown:'],
+      [/평가 /g, 'Equity '],
+      [/수익 /g, 'Return '],
+      [/낙폭 /g, 'DD '],
+      [/최근 국면:/g, 'Latest Phase:'],
+      [/긴급 대응:/g, 'Urgent Trigger:'],
+      [/직전 대비/g, 'vs Prev Step'],
+      [/급변/g, 'Move'],
+      [/기준 /g, 'vs '],
+      [/(\d+(?:\.\d+)?)배/g, '$1x'],
+      [/(\d+)일/g, '$1d'],
+      [/(\d+)분/g, '$1m'],
+      [/(\d+)시간/g, '$1h'],
+      [/(\d+)년/g, '$1y'],
+      [/(\d+)명/g, '$1'],
+      [/(\d+)회/g, '$1x'],
+      [/(\d+)건/g, '$1'],
+      [/(\d+)주/g, '$1 sh'],
+      [/(\d+)개/g, '$1'],
+      [/(\d+)점/g, '$1 pts'],
+    ];
+
+    const I18N_EXACT_SUBSTR = Object.entries(I18N_EXACT)
+      .filter(([k]) => k.length >= 4 && /[가-힣]/.test(k))
+      .sort((a, b) => b[0].length - a[0].length);
+
+    function translateText(raw, lang) {
+      if (!raw || lang !== 'en') return raw;
+      const trimmed = raw.trim();
+      if (!trimmed) return raw;
+      if (I18N_EXACT[trimmed]) {
+        return raw.replace(trimmed, I18N_EXACT[trimmed]);
+      }
+      let out = raw;
+      for (const [pat, rep] of I18N_PATTERNS) {
+        out = out.replace(pat, rep);
+      }
+      if (/[가-힣]/.test(out)) {
+        for (const [k, v] of I18N_EXACT_SUBSTR) {
+          if (out.includes(k)) {
+            out = out.split(k).join(v);
+            if (!/[가-힣]/.test(out)) break;
+          }
+        }
+      }
+      return out;
+    }
+
+    function applyLanguageToNode(root, lang) {
+      if (!root) return;
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+        acceptNode(node) {
+          const p = node.parentElement;
+          if (!p) return NodeFilter.FILTER_REJECT;
+          const tag = p.tagName;
+          if (tag === 'SCRIPT' || tag === 'STYLE') return NodeFilter.FILTER_REJECT;
+          if (tag === 'PRE' && p.id !== 'dailyBriefingBox' && p.id !== 'remoteEmergencySnippet') return NodeFilter.FILTER_REJECT;
+          if (p.closest && p.closest('#langSelect')) return NodeFilter.FILTER_REJECT;
+          if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
+          return NodeFilter.FILTER_ACCEPT;
+        },
+      });
+      const textNodes = [];
+      let cur;
+      while ((cur = walker.nextNode())) textNodes.push(cur);
+      for (const n of textNodes) {
+        if (!I18N_ORIGINAL_TEXT.has(n)) {
+          I18N_ORIGINAL_TEXT.set(n, n.nodeValue);
+        }
+        const orig = I18N_ORIGINAL_TEXT.get(n);
+        const targetVal = lang === 'en' ? translateText(orig, 'en') : orig;
+        if (n.nodeValue !== targetVal) n.nodeValue = targetVal;
+      }
+
+      if (root.querySelectorAll) {
+        root.querySelectorAll('input[placeholder], textarea[placeholder], [title]').forEach(el => {
+          if (el.id === 'langSelect' || (el.closest && el.closest('#langSelect'))) return;
+          if (el.hasAttribute('placeholder')) {
+            if (el.dataset.i18nOrigPlaceholder === undefined) {
+              el.dataset.i18nOrigPlaceholder = el.getAttribute('placeholder') || '';
+            }
+            const origPh = el.dataset.i18nOrigPlaceholder;
+            const nextPh = lang === 'en' ? translateText(origPh, 'en') : origPh;
+            if (el.getAttribute('placeholder') !== nextPh) el.setAttribute('placeholder', nextPh);
+          }
+          if (el.hasAttribute('title')) {
+            if (el.dataset.i18nOrigTitle === undefined) {
+              el.dataset.i18nOrigTitle = el.getAttribute('title') || '';
+            }
+            const origT = el.dataset.i18nOrigTitle;
+            const nextT = lang === 'en' ? translateText(origT, 'en') : origT;
+            if (el.getAttribute('title') !== nextT) el.setAttribute('title', nextT);
+          }
+        });
+      }
+    }
+
+    function applyLanguage(lang) {
+      CURRENT_LANG = lang === 'en' ? 'en' : 'ko';
+      document.documentElement.lang = CURRENT_LANG;
+      document.title = CURRENT_LANG === 'en'
+        ? 'MapleFolio — Wealthsimple TFSA Investment Manager'
+        : 'MapleFolio — Wealthsimple TFSA 투자 매니저';
+      const sel = document.getElementById('langSelect');
+      if (sel && sel.value !== CURRENT_LANG) sel.value = CURRENT_LANG;
+      I18N_MUTATING = true;
+      try {
+        applyLanguageToNode(document.body, CURRENT_LANG);
+        const pInput = document.getElementById('paperNameInput');
+        if (pInput) {
+          if (CURRENT_LANG === 'en' && pInput.value === '실전 투입 전 모의 검증') {
+            pInput.value = 'Pre-Live Simulation Test';
+          } else if (CURRENT_LANG === 'ko' && pInput.value === 'Pre-Live Simulation Test') {
+            pInput.value = '실전 투입 전 모의 검증';
+          }
+        }
+      } finally {
+        I18N_MUTATING = false;
+      }
+    }
+
+    function setLanguage(lang) {
+      const normalized = lang === 'en' ? 'en' : 'ko';
+      try { localStorage.setItem(LANG_STORAGE_KEY, normalized); } catch (_) {}
+      applyLanguage(normalized);
+      if (typeof updateSyncBadge === 'function') updateSyncBadge();
+    }
+
+    function startI18nObserver() {
+      if (typeof MutationObserver === 'undefined' || !document.body) return;
+      const obs = new MutationObserver((mutations) => {
+        if (I18N_MUTATING || CURRENT_LANG !== 'en') return;
+        for (const m of mutations) {
+          if (m.type === 'characterData' && m.target && m.target.nodeValue) {
+            I18N_ORIGINAL_TEXT.set(m.target, m.target.nodeValue);
+          }
+        }
+        if (I18N_RAF_ID) cancelAnimationFrame(I18N_RAF_ID);
+        I18N_RAF_ID = requestAnimationFrame(() => {
+          I18N_RAF_ID = 0;
+          if (CURRENT_LANG === 'en') applyLanguage('en');
+        });
+      });
+      obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+    }
 
     function readJsonStorage(key) {
       try {
@@ -752,7 +1807,7 @@
       return Boolean(
         el && el.id
         && (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA')
-        && el.type !== 'password' && el.type !== 'file' && el.id !== 'unlockPinInput'
+        && el.type !== 'password' && el.type !== 'file' && el.id !== 'unlockPinInput' && el.id !== 'langSelect'
       );
     }
 
@@ -871,7 +1926,7 @@
 
     function showToast(msg) {
       const el = document.getElementById('toast');
-      el.textContent = msg;
+      el.textContent = CURRENT_LANG === 'en' ? translateText(msg, 'en') : msg;
       el.style.display = 'block';
       setTimeout(() => { el.style.display = 'none'; }, 3800);
     }
@@ -3074,7 +4129,8 @@
     function updateSyncBadge(isoTime) {
       const el = document.getElementById('liveSyncBadge');
       const dt = isoTime ? new Date(isoTime) : new Date();
-      const timeStr = Number.isNaN(dt.getTime()) ? new Date().toLocaleTimeString() : dt.toLocaleTimeString();
+      const loc = CURRENT_LANG === 'en' ? 'en-US' : 'ko-KR';
+      const timeStr = Number.isNaN(dt.getTime()) ? new Date().toLocaleTimeString(loc) : dt.toLocaleTimeString(loc);
       el.innerHTML = `<span class="pulse-dot"></span>실시간 자동 업데이트 · ${timeStr}`;
     }
 
@@ -3172,12 +4228,17 @@
       ]);
       restoreSavedDrafts();
       updateSyncBadge();
+      applyLanguage(CURRENT_LANG);
       connectLiveStream();
       restoreTabScroll(ACTIVE_TAB_ID);
       setTimeout(() => restoreTabScroll(ACTIVE_TAB_ID), 120);
     }
 
     (function init() {
+      let savedLang = 'ko';
+      try { savedLang = localStorage.getItem(LANG_STORAGE_KEY) || 'ko'; } catch (_) {}
+      applyLanguage(savedLang);
+      startI18nObserver();
       if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
       const hashTab = (window.location.hash || '').replace(/^#/, '');
       let savedTab = '';
