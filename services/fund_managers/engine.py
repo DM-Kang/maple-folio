@@ -1086,6 +1086,17 @@ class FundManagerEngine:
         reason = str(obj.get("reason", "")).strip()
         return {"decision": decision, "confidence": confidence, "reason": reason}
 
+    @staticmethod
+    def _can_partial_retrim(pos: AgentPosition, ref_dt: datetime, step_pct: float) -> bool:
+        """Prevent repeated partial trims on the same day or without further price appreciation."""
+        if pos.last_partial_trim_at is not None:
+            if pos.last_partial_trim_at.replace(tzinfo=None).date() == ref_dt.replace(tzinfo=None).date():
+                return False
+        if pos.last_partial_trim_price > 0.0:
+            if pos.market_price < pos.last_partial_trim_price * (1.0 + step_pct / 100.0):
+                return False
+        return True
+
     def decide_for_agent(
         self,
         agent: FundManagerAgent,
@@ -1116,6 +1127,7 @@ class FundManagerEngine:
                 pos.market_value, pos.currency, agent.budget_currency, usd_cad_rate
             )
             pos_weight = (held_val / agent.total_value) if agent.total_value > 0 else 0.0
+            can_surge_retrim = self._can_partial_retrim(pos, now_naive, desk.early_surge_retrim_step_pct)
 
             if pnl_pct <= -max(6.0, agent.max_drawdown_pct * 0.8):
                 should_sell = True
@@ -1168,6 +1180,7 @@ class FundManagerEngine:
                 reason_tag = f"급등 후 고점 대비 급락 수익보호 예외(고점 대비 -{drop_pct:.1f}%)"
             elif (
                 desk.early_exit_exceptions_enabled
+                and can_surge_retrim
                 and pnl_pct >= desk.early_surge_take_profit_pct
                 and pos.symbol != "CASH.TO"
                 and (pos.quantity >= 2.0 or pnl_pct >= desk.early_surge_take_profit_pct + 10.0)
@@ -1178,6 +1191,7 @@ class FundManagerEngine:
                 reason_tag = f"급등 부분 익절 예외(평가수익 +{pnl_pct:.1f}%, {int(desk.early_surge_trim_ratio * 100)}% 분할 매도)"
             elif (
                 desk.early_exit_exceptions_enabled
+                and can_surge_retrim
                 and pos_weight * 100.0 >= desk.early_concentration_trim_pct
                 and pnl_pct >= 15.0
                 and pos.symbol != "CASH.TO"
@@ -1652,6 +1666,8 @@ class FundManagerEngine:
                     agent.positions = [p for p in agent.positions if p.symbol != symbol]
                 else:
                     existing.quantity = rem
+                    existing.last_partial_trim_at = utc_now()
+                    existing.last_partial_trim_price = round(price, 4)
             agent.cash_balance = round(agent.cash_balance + est_cost_budget, 2)
 
         agent.trades_today += 1

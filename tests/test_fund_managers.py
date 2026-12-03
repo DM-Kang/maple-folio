@@ -950,6 +950,26 @@ class FundManagerTests(unittest.TestCase):
             self.assertTrue(prop_conc["is_holding_exception"])
             self.assertIn("편중 급팽창 리밸런싱 예외", prop_conc["rationale"])
 
+            # 5) Cooldown & +5% step gate: same-day trim blocked; next-day +2% blocked; next-day +6% allowed
+            surge_pos.last_partial_trim_at = utc_now()
+            surge_pos.last_partial_trim_price = xeqt.current_price
+            prop_same_day = engine.decide_for_agent(ag_surge, overview, recs, overview.usd_cad_rate)
+            if prop_same_day is not None:
+                self.assertNotEqual(prop_same_day["side"], OrderSide.SELL)
+
+            surge_pos.last_partial_trim_at = utc_now() - timedelta(days=1)
+            surge_pos.last_partial_trim_price = round(xeqt.current_price / 1.02, 4)  # only +2% above last trim
+            prop_small_step = engine.decide_for_agent(ag_surge, overview, recs, overview.usd_cad_rate)
+            if prop_small_step is not None:
+                self.assertNotEqual(prop_small_step["side"], OrderSide.SELL)
+
+            surge_pos.last_partial_trim_price = round(xeqt.current_price / 1.06, 4)  # +6% >= +5% step
+            prop_next_step = engine.decide_for_agent(ag_surge, overview, recs, overview.usd_cad_rate)
+            self.assertIsNotNone(prop_next_step)
+            assert prop_next_step is not None
+            self.assertEqual(prop_next_step["side"], OrderSide.SELL)
+            self.assertIn("급등 부분 익절 예외", prop_next_step["rationale"])
+
 
 if __name__ == "__main__":
     unittest.main()

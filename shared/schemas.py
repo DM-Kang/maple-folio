@@ -436,6 +436,7 @@ class InstitutionalDeskConfig(BaseModel):
     early_exit_exceptions_enabled: bool = True
     early_surge_take_profit_pct: float = Field(default=25.0, ge=10.0, le=200.0)
     early_surge_trim_ratio: float = Field(default=0.35, ge=0.10, le=0.75)
+    early_surge_retrim_step_pct: float = Field(default=5.0, ge=1.0, le=50.0)
     early_peak_drop_protect_pct: float = Field(default=10.0, ge=3.0, le=30.0)
     early_flash_crash_1d_pct: float = Field(default=-7.0, ge=-30.0, le=-3.0)
     early_concentration_trim_pct: float = Field(default=40.0, ge=20.0, le=80.0)
@@ -500,6 +501,8 @@ class AgentPosition(BaseModel):
     unrealized_pnl: float = 0.0
     peak_price: float = Field(default=0.0, ge=0.0)
     acquired_at: datetime = Field(default_factory=utc_now)
+    last_partial_trim_at: datetime | None = None
+    last_partial_trim_price: float = Field(default=0.0, ge=0.0)
 
 
 class FundManagerTeam(BaseModel):

@@ -577,6 +577,8 @@ class PaperTradingLab:
                     existing.quantity = rem
                     existing.market_price = price
                     existing.market_value = round(rem * price, 2)
+                    existing.last_partial_trim_at = sim_dt
+                    existing.last_partial_trim_price = round(price, 4)
             agent.cash_balance = round(agent.cash_balance + value_cad, 2)
 
         agent.trades_today += 1
@@ -1440,14 +1442,19 @@ class PaperTradingLab:
                         and pos.market_price <= pos.peak_price * (1.0 - desk.early_peak_drop_protect_pct / 100.0)
                         and pos.symbol != "CASH.TO"
                     )
+                    can_surge_retrim = self.fm_engine._can_partial_retrim(
+                        pos, sim_dt, desk.early_surge_retrim_step_pct
+                    )
                     early_surge_hit = (
                         desk.early_exit_exceptions_enabled
+                        and can_surge_retrim
                         and pnl_pct >= desk.early_surge_take_profit_pct
                         and pos.symbol != "CASH.TO"
                         and (pos.quantity >= 2.0 or pnl_pct >= desk.early_surge_take_profit_pct + 10.0)
                     )
                     conc_trim_hit = (
                         desk.early_exit_exceptions_enabled
+                        and can_surge_retrim
                         and pos_weight_pct >= desk.early_concentration_trim_pct
                         and pnl_pct >= 15.0
                         and pos.symbol != "CASH.TO"
