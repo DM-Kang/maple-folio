@@ -476,6 +476,31 @@ class PaperTradingLab:
             "top_symbol_pct": exposure_pct.get(top_symbol, 0.0),
         }
 
+    def _sanitize_live_price_map(
+        self,
+        session: PaperTestSession,
+        raw_price_map: dict[str, float],
+    ) -> dict[str, float]:
+        """Protect held positions from stale BASELINE_UNIVERSE prices or abnormal single-tick quote glitches."""
+        safe = dict(raw_price_map)
+        mp = self.orchestrator.market_provider
+        live_mode = bool(getattr(getattr(mp, "settings", None), "live_market_data", False))
+        fallback_syms: set[str] = set(getattr(mp, "last_fallback_symbols", set()) or set())
+        for ag in session.paper_agents:
+            for pos in ag.positions:
+                ref_px = float(pos.market_price or pos.avg_cost or 0.0)
+                if ref_px <= 0.0:
+                    continue
+                px = float(safe.get(pos.symbol, 0.0) or 0.0)
+                if px <= 0.0 or (live_mode and pos.symbol in fallback_syms):
+                    safe[pos.symbol] = ref_px
+                elif live_mode:
+                    if pos.asset_type == AssetType.ETF and (px < ref_px * 0.80 or px > ref_px * 1.25):
+                        safe[pos.symbol] = ref_px
+                    elif pos.asset_type != AssetType.ETF and (px < ref_px * 0.60 or px > ref_px * 1.50):
+                        safe[pos.symbol] = ref_px
+        return safe
+
     def _recalc_agent_equity(
         self,
         agent: FundManagerAgent,
@@ -797,7 +822,7 @@ class PaperTradingLab:
         chief, desk = self._resolve_team_overrides_for_session(session)
         quotes = self.orchestrator.market_provider.list_universe()
         quote_map = {q.symbol: q for q in quotes}
-        price_map = {q.symbol: q.price for q in quotes}
+        price_map = self._sanitize_live_price_map(session, {q.symbol: q.price for q in quotes})
         today = utc_now().date()
         phase = overview.cycle_signal.phase.value
 
@@ -879,7 +904,12 @@ class PaperTradingLab:
         session.max_drawdown_pct = round(max(session.max_drawdown_pct, dd), 2)
         session.cycles_run += 1
 
-        if chief.talent_review_enabled and chief.auto_hire_replacements and session.cycles_run >= 2:
+        mp = self.orchestrator.market_provider
+        stale_live = bool(
+            getattr(getattr(mp, "settings", None), "live_market_data", False)
+            and getattr(mp, "last_data_source", "") == "BASELINE_FALLBACK"
+        )
+        if chief.talent_review_enabled and chief.auto_hire_replacements and session.cycles_run >= 2 and not stale_live:
             self._replace_paper_session_underperformers(session, chief, price_map, usd_cad, phase)
             total_eq = round(sum(a.total_value for a in session.paper_agents), 2)
             session.current_equity_cad = total_eq
@@ -1022,17 +1052,27 @@ class PaperTradingLab:
         if not chief.talent_review_enabled:
             return {"ran": False, "replaced_count": 0, "replacements": []}
 
+        cfg = self.get_auto_step_config()
+        if cfg.market_hours_only:
+            is_open, _, market_msg = is_north_american_market_open(utc_now())
+            if not is_open:
+                return {"ran": False, "reason": "market_closed", "market_status": market_msg, "replaced_count": 0, "replacements": []}
+
         overview, _ = self.orchestrator.ensure_seeded_intelligence()
         usd_cad = overview.usd_cad_rate
-        quotes = self.orchestrator.market_provider.list_universe()
+        mp = self.orchestrator.market_provider
+        quotes = mp.list_universe()
+        if getattr(getattr(mp, "settings", None), "live_market_data", False) and getattr(mp, "last_data_source", "") == "BASELINE_FALLBACK":
+            return {"ran": False, "reason": "stale_market_data", "replaced_count": 0, "replacements": []}
         price_map = {q.symbol: q.price for q in quotes}
         phase = overview.cycle_signal.phase.value
         all_replacements: list[dict[str, Any]] = []
 
         for sess in active:
+            sess_price_map = self._sanitize_live_price_map(sess, price_map)
             for ag in sess.paper_agents:
-                self._recalc_agent_equity(ag, price_map, usd_cad)
-            rep = self._replace_paper_session_underperformers(sess, chief, price_map, usd_cad, phase)
+                self._recalc_agent_equity(ag, sess_price_map, usd_cad)
+            rep = self._replace_paper_session_underperformers(sess, chief, sess_price_map, usd_cad, phase)
             if rep:
                 sess.current_equity_cad = round(sum(a.total_value for a in sess.paper_agents), 2)
                 self._save_active_session(sess)
@@ -1083,15 +1123,19 @@ class PaperTradingLab:
 
         overview, _ = self.orchestrator.ensure_seeded_intelligence()
         usd_cad = overview.usd_cad_rate
-        quotes = self.orchestrator.market_provider.list_universe()
+        mp = self.orchestrator.market_provider
+        quotes = mp.list_universe()
+        if getattr(getattr(mp, "settings", None), "live_market_data", False) and getattr(mp, "last_data_source", "") == "BASELINE_FALLBACK":
+            return {"stepped": False, "reason": "stale_market_data", "market_status": market_msg}
         quote_map = {q.symbol: q for q in quotes}
         price_map = {q.symbol: q.price for q in quotes}
         phase = overview.cycle_signal.phase.value
 
         # Tier 1: Zero-cost live MTM & position-level urgent trigger check (identical algorithm to live)
         for sess in active:
+            sess_price_map = self._sanitize_live_price_map(sess, price_map)
             for ag in sess.paper_agents:
-                self._recalc_agent_equity(ag, price_map, usd_cad)
+                self._recalc_agent_equity(ag, sess_price_map, usd_cad)
             tot_eq = round(sum(a.total_value for a in sess.paper_agents), 2)
             sess.current_equity_cad = tot_eq
             sess.peak_equity_cad = round(max(sess.peak_equity_cad, tot_eq), 2)

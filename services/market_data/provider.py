@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+import json
 import math
 import time
 from typing import TYPE_CHECKING, Any
@@ -15,6 +16,8 @@ from shared.schemas import AssetQuote, AssetType, Currency, MarketIndex
 
 if TYPE_CHECKING:
     from shared.storage import InvestmentRepository
+
+_LAST_LIVE_QUOTES_KEY = "market_last_live_quotes_v1"
 
 
 CAD_CDR_ALTERNATIVES: dict[str, tuple[str, str]] = {
@@ -506,7 +509,35 @@ class MarketDataProvider:
         self._quote_cache: dict[str, tuple[float, dict[str, float]]] = {}
         self._history_cache: dict[tuple[str, str], tuple[float, list[tuple[str, float]]]] = {}
         self._screener_cache: tuple[float, list[dict[str, Any]]] | None = None
+        self._last_live_quotes: dict[str, dict[str, float]] = {}
+        self.last_fallback_symbols: set[str] = set()
         self.last_data_source: str = "BASELINE"
+        self._hydrate_last_live_quotes()
+
+    def _hydrate_last_live_quotes(self) -> None:
+        """Load persisted Last-Known-Good live quotes from runtime settings."""
+        if self.repo is None:
+            return
+        try:
+            raw = self.repo.get_runtime_setting(_LAST_LIVE_QUOTES_KEY)
+            if not raw:
+                return
+            data = json.loads(raw)
+            if isinstance(data, dict):
+                for sym, metrics in data.items():
+                    if isinstance(metrics, dict) and float(metrics.get("price", 0.0) or 0.0) > 0.0:
+                        self._last_live_quotes[str(sym)] = dict(metrics)
+        except Exception:
+            pass
+
+    def _persist_last_live_quotes(self) -> None:
+        """Persist Last-Known-Good live quotes so restarts/Yahoo blips never revert to stale baseline."""
+        if self.repo is None or not self._last_live_quotes:
+            return
+        try:
+            self.repo.set_runtime_setting(_LAST_LIVE_QUOTES_KEY, json.dumps(self._last_live_quotes))
+        except Exception:
+            pass
 
     def clear_cache(self) -> None:
         """Clear in-memory Yahoo Finance quote and screener caches."""
@@ -529,11 +560,11 @@ class MarketDataProvider:
                 with httpx.Client(timeout=6.0, follow_redirects=True) as client:
                     resp = client.get(url, headers=self._HEADERS)
             if resp.status_code != 200:
-                return None
+                return dict(self._last_live_quotes[symbol]) if symbol in self._last_live_quotes else None
             payload = resp.json()
             results = payload.get("chart", {}).get("result") or []
             if not results:
-                return None
+                return dict(self._last_live_quotes[symbol]) if symbol in self._last_live_quotes else None
             result = results[0]
             meta = result.get("meta") or {}
             closes_raw = (result.get("indicators", {}).get("quote") or [{}])[0].get("close") or []
@@ -541,7 +572,7 @@ class MarketDataProvider:
 
             price = float(meta.get("regularMarketPrice") or (closes[-1] if closes else 0.0))
             if price <= 0.0:
-                return None
+                return dict(self._last_live_quotes[symbol]) if symbol in self._last_live_quotes else None
 
             prev_close = float(
                 meta.get("chartPreviousClose")
@@ -577,9 +608,10 @@ class MarketDataProvider:
                 "volatility_pct": max(0.3, vol_pct),
             }
             self._quote_cache[symbol] = (now, metrics)
+            self._last_live_quotes[symbol] = dict(metrics)
             return metrics
         except Exception:
-            return None
+            return dict(self._last_live_quotes[symbol]) if symbol in self._last_live_quotes else None
 
     def get_usd_cad_rate(self) -> float:
         """Return live USD/CAD exchange rate, falling back to baseline 1.395."""
@@ -746,6 +778,8 @@ class MarketDataProvider:
             fetched = dict(zip(tradable_symbols, pool.map(self._fetch_yahoo_chart, tradable_symbols)))
 
         live_hits = 0
+        fetched_live_count = 0
+        fallback_syms: set[str] = set()
         quotes: list[AssetQuote] = []
         for raw in base_items:
             data = dict(raw)
@@ -753,6 +787,8 @@ class MarketDataProvider:
             live = fetched.get(data["symbol"])
             if live:
                 live_hits += 1
+                if data["symbol"] in self._quote_cache or data["symbol"] in self._last_live_quotes:
+                    fetched_live_count += 1
                 data["price"] = live["price"]
                 data["change_pct_1d"] = live["change_pct_1d"]
                 data["change_pct_3m"] = live["change_pct_3m"]
@@ -761,9 +797,14 @@ class MarketDataProvider:
                 data["volatility_pct"] = live["volatility_pct"]
             elif from_screener:
                 live_hits += 1
+            else:
+                fallback_syms.add(data["symbol"])
             quotes.append(AssetQuote.model_validate(data))
 
+        self.last_fallback_symbols = fallback_syms
         self.last_data_source = "LIVE_YAHOO" if live_hits > 0 else "BASELINE_FALLBACK"
+        if fetched_live_count > 0:
+            self._persist_last_live_quotes()
         return quotes
 
     def get_quote(self, symbol: str) -> AssetQuote | None:
