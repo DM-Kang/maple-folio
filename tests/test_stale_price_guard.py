@@ -164,7 +164,7 @@ class StalePriceGuardTests(unittest.TestCase):
 
         # Sunday UTC 00:34 -> market closed
         with patch("services.fund_managers.paper_lab.utc_now", return_value=datetime(2026, 12, 6, 0, 34, tzinfo=timezone.utc)):
-            res_closed = lab.run_paper_talent_review()
+            res_closed = lab.run_paper_talent_review(respect_market_hours=True)
         self.assertFalse(res_closed["ran"])
         self.assertEqual(res_closed.get("reason"), "market_closed")
 
@@ -182,6 +182,52 @@ class StalePriceGuardTests(unittest.TestCase):
     def _dummy_overview(self):
         from shared.schemas import MarketOverview, MarketRegime, MarketSignalAssessment
         return MarketOverview(regime=MarketRegime.NEUTRAL, macro_summary="test", usd_cad_rate=1.42, cycle_signal=MarketSignalAssessment())
+
+    def test_usd_account_monthly_fee_split_across_concurrent_teams_and_zero_fx(self) -> None:
+        from shared.schemas import OrderSide
+
+        orch = InvestmentOrchestrator(repo=self.repo, settings=self.settings)
+        fm = FundManagerEngine(repo=self.repo, orchestrator=orch)
+        lab = PaperTradingLab(repo=self.repo, orchestrator=orch, fm_engine=fm)
+
+        # Default ws_has_usd_account=False -> no monthly plan fee
+        ag0 = FundManagerAgent(agent_id="a0", name="PM0", allocated_budget=5000.0, cash_balance=5000.0)
+        sess0 = PaperTestSession(name="No USD Plan", paper_agents=[ag0])
+        self.assertEqual(lab._accrue_usd_plan_fee(sess0, 1.0 / 12.0, active_team_count=8), 0.0)
+
+        # Enable USD account ($10 CAD/mo single-account plan)
+        ps = self.repo.get_portfolio_settings()
+        ps.ws_has_usd_account = True
+        ps.ws_usd_account_monthly_fee_cad = 10.0
+        self.repo.save_portfolio_settings(ps)
+
+        # Across 8 concurrent teams for 1 month (1/12 yr): $10 / 8 = $1.25 per team -> $10 total across all 8
+        ag1 = FundManagerAgent(agent_id="a1", name="PM1", allocated_budget=6000.0, cash_balance=6000.0)
+        ag2 = FundManagerAgent(agent_id="a2", name="PM2", allocated_budget=4000.0, cash_balance=4000.0)
+        sess = PaperTestSession(name="With USD Plan", paper_agents=[ag1, ag2])
+        fee = lab._accrue_usd_plan_fee(sess, 1.0 / 12.0, active_team_count=8)
+        self.assertAlmostEqual(fee, 1.25, places=2)
+        self.assertAlmostEqual(ag1.cash_balance + ag2.cash_balance, 9998.75, places=2)
+        self.assertAlmostEqual(sess.total_fees_cad, 1.25, places=2)
+
+        # Also verify USD buy incurs 0.0 FX fee when ws_has_usd_account=True
+        rec_trade = lab._execute_virtual_trade(
+            session=sess,
+            agent=ag1,
+            symbol="NVDA",
+            name="NVIDIA",
+            asset_type=AssetType.STOCK,
+            currency=Currency.USD,
+            side=OrderSide.BUY,
+            qty=1.0,
+            price=140.0,
+            usd_cad_rate=1.40,
+            market_phase="NEUTRAL",
+            rationale="USD plan 0% FX test",
+            sim_dt=datetime(2026, 12, 9, 15, 0, tzinfo=timezone.utc),
+            sim_label="LIVE",
+        )
+        self.assertEqual(rec_trade.fx_fee_cad, 0.0)
 
 
 if __name__ == "__main__":

@@ -377,6 +377,7 @@ class PortfolioSettings(BaseModel):
     max_single_position_pct: float = Field(default=25.0, gt=1.0, le=100.0)
     ws_fx_fee_pct: float = Field(default=1.5, ge=0.0, le=5.0)
     ws_has_usd_account: bool = False
+    ws_usd_account_monthly_fee_cad: float = Field(default=10.0, ge=0.0, le=100.0)
     risk_profile: str = "BALANCED"
     require_cash_check: bool = True
     cra_safe_tfsa_mode: bool = True
@@ -829,6 +830,7 @@ class PaperTestSession(BaseModel):
     max_drawdown_pct: float = 0.0
     total_dividends_cad: float = 0.0
     total_fees_cad: float = 0.0
+    last_usd_fee_at: datetime | None = None
     cycles_run: int = 0
     started_at: datetime = Field(default_factory=utc_now)
     ended_at: datetime | None = None

@@ -384,7 +384,7 @@ def create_app(
                     if not ps_live.emergency_stop:
                         review_res = await asyncio.to_thread(fm_engine.run_talent_review, False)
                         if review_res.get("ran"):
-                            paper_rep = await asyncio.to_thread(paper_lab.run_paper_talent_review)
+                            paper_rep = await asyncio.to_thread(paper_lab.run_paper_talent_review, True)
                             _broadcast_event({"type": "fund_managers_updated", "updated_at": utc_now().isoformat()})
                             if paper_rep.get("replaced_count", 0) > 0:
                                 _broadcast_event({"type": "paper_lab_updated", "updated_at": utc_now().isoformat()})

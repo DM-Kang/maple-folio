@@ -567,6 +567,36 @@ class PaperTradingLab:
             session.total_dividends_cad = round(session.total_dividends_cad + total_div, 2)
         return round(total_div, 2)
 
+    def _accrue_usd_plan_fee(
+        self,
+        session: PaperTestSession,
+        elapsed_years: float,
+        active_team_count: int = 1,
+    ) -> float:
+        """Deduct pro-rata share of the single account-level $10/mo Wealthsimple USD plan fee across running teams."""
+        ps = self.repo.get_portfolio_settings()
+        monthly_fee = float(getattr(ps, "ws_usd_account_monthly_fee_cad", 10.0) or 0.0)
+        if not ps.ws_has_usd_account or monthly_fee <= 0.0 or elapsed_years <= 0.0 or not session.paper_agents:
+            return 0.0
+        team_count = max(1, int(active_team_count))
+        team_fee_cad = (monthly_fee * 12.0 * elapsed_years) / team_count
+        if team_fee_cad <= 0.0:
+            return 0.0
+
+        total_budget = sum(max(0.0, float(ag.allocated_budget)) for ag in session.paper_agents)
+        total_deducted = 0.0
+        n_agents = len(session.paper_agents)
+        for ag in session.paper_agents:
+            weight = (max(0.0, float(ag.allocated_budget)) / total_budget) if total_budget > 0.0 else (1.0 / n_agents)
+            share = team_fee_cad * weight
+            deducted = min(float(ag.cash_balance), share)
+            if deducted > 0.0:
+                ag.cash_balance = round(float(ag.cash_balance) - deducted, 4)
+                total_deducted += deducted
+        if total_deducted > 0.0:
+            session.total_fees_cad = round(float(session.total_fees_cad) + total_deducted, 4)
+        return round(total_deducted, 4)
+
     def _execute_virtual_trade(
         self,
         session: PaperTestSession,
@@ -838,6 +868,17 @@ class PaperTradingLab:
                     elapsed_years = delta_days / 365.0
             self._accrue_dividends(session, quote_map, usd_cad, elapsed_years)
 
+        now_dt = utc_now()
+        fee_ref = session.last_usd_fee_at or session.started_at
+        fee_days = max(
+            0.0,
+            min(31.0, (now_dt.replace(tzinfo=None) - fee_ref.replace(tzinfo=None)).total_seconds() / 86400.0),
+        )
+        running_count = max(1, sum(1 for s in self.list_active_sessions() if s.status == PaperTestStatus.RUNNING))
+        if fee_days > 0.0:
+            self._accrue_usd_plan_fee(session, fee_days / 365.0, active_team_count=running_count)
+        session.last_usd_fee_at = now_dt
+
         for ag in session.paper_agents:
             ag.trades_today = 0
             self.fm_engine.supervise_agent(ag, chief, usd_cad, persist=False)
@@ -1042,7 +1083,7 @@ class PaperTradingLab:
             )
         return replacements
 
-    def run_paper_talent_review(self) -> dict[str, Any]:
+    def run_paper_talent_review(self, respect_market_hours: bool = False) -> dict[str, Any]:
         """Evaluate all running Paper Test sessions and replace suspended/underperforming PMs."""
         active = [s for s in self.list_active_sessions() if s.status == PaperTestStatus.RUNNING]
         if not active:
@@ -1053,7 +1094,7 @@ class PaperTradingLab:
             return {"ran": False, "replaced_count": 0, "replacements": []}
 
         cfg = self.get_auto_step_config()
-        if cfg.market_hours_only:
+        if respect_market_hours and cfg.market_hours_only:
             is_open, _, market_msg = is_north_american_market_open(utc_now())
             if not is_open:
                 return {"ran": False, "reason": "market_closed", "market_status": market_msg, "replaced_count": 0, "replacements": []}
@@ -1547,6 +1588,7 @@ class PaperTradingLab:
 
             if idx > 0:
                 self._accrue_dividends(session, quote_map, usd_cad, 1.0 / 252.0)
+                self._accrue_usd_plan_fee(session, 1.0 / 252.0, active_team_count=1)
 
             for ag in session.paper_agents:
                 ag.trades_today = 0
