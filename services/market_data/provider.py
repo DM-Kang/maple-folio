@@ -642,6 +642,7 @@ class MarketDataProvider:
             out.append(copy)
         if live_hits > 0:
             self.last_data_source = "LIVE_YAHOO"
+            self._persist_last_live_quotes()
         return out
 
     def _fetch_one_screener(self, scr_id: str) -> list[dict[str, Any]]:

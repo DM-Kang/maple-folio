@@ -229,6 +229,133 @@ class StalePriceGuardTests(unittest.TestCase):
         )
         self.assertEqual(rec_trade.fx_fee_cad, 0.0)
 
+    def test_live_engine_mtm_urgent_reasons_and_talent_review_stale_guard(self) -> None:
+        from types import SimpleNamespace
+        from services.fund_managers.engine import collect_hybrid_urgent_reasons
+
+        orch = InvestmentOrchestrator(repo=self.repo, settings=self.settings)
+        fm = FundManagerEngine(repo=self.repo, orchestrator=orch)
+
+        pos_etf = AgentPosition(
+            symbol="XEI.TO",
+            name="High Dividend ETF",
+            asset_type=AssetType.ETF,
+            currency=Currency.CAD,
+            quantity=10.0,
+            avg_cost=40.0,
+            market_price=40.48,
+            market_value=404.80,
+        )
+        ag = FundManagerAgent(
+            agent_id="ag_live_guard",
+            name="Live PM",
+            allocated_budget=5000.0,
+            cash_balance=4000.0,
+            positions=[pos_etf],
+        )
+        self.repo.save_agent(ag)
+
+        # Fallback symbol should not overwrite healthy mark_to_market price or fire urgent trigger
+        orch.market_provider.last_fallback_symbols = {"XEI.TO"}
+        stale_quote = SimpleNamespace(symbol="XEI.TO", price=28.95)
+        with patch.object(orch.market_provider, "get_quote", return_value=stale_quote):
+            fm.mark_to_market(ag, usd_cad_rate=1.42)
+        self.assertAlmostEqual(ag.positions[0].market_price, 40.48)
+
+        reasons = collect_hybrid_urgent_reasons(
+            agents=[ag],
+            overview=self._dummy_overview(),
+            quote_map={"XEI.TO": stale_quote},
+            last_market_phase="NEUTRAL",
+            price_move_trigger_pct=3.0,
+            last_step_prices={"XEI.TO": 40.48},
+            fallback_symbols={"XEI.TO"},
+        )
+        self.assertEqual(reasons, [])
+
+        # Live talent review skips when entire market feed fell back to BASELINE_FALLBACK
+        with (
+            patch.object(orch, "ensure_seeded_intelligence", return_value=(self._dummy_overview(), [])),
+            patch.object(orch.market_provider, "list_universe", return_value=[]),
+        ):
+            orch.market_provider.last_data_source = "BASELINE_FALLBACK"
+            res = fm.run_talent_review(force=False)
+        self.assertFalse(res["ran"])
+        self.assertEqual(res.get("reason"), "stale_market_data")
+
+    def test_step_forward_tracks_last_dividend_at_without_duplicate_accrual(self) -> None:
+        from datetime import timedelta
+
+        orch = InvestmentOrchestrator(repo=self.repo, settings=self.settings)
+        fm = FundManagerEngine(repo=self.repo, orchestrator=orch)
+        lab = PaperTradingLab(repo=self.repo, orchestrator=orch, fm_engine=fm)
+
+        pos = AgentPosition(
+            symbol="XEI.TO",
+            name="High Dividend ETF",
+            asset_type=AssetType.ETF,
+            currency=Currency.CAD,
+            quantity=100.0,
+            avg_cost=40.0,
+            market_price=40.0,
+            market_value=4000.0,
+        )
+        ag = FundManagerAgent(
+            agent_id="ag_div",
+            name="Div PM",
+            allocated_budget=5000.0,
+            cash_balance=1000.0,
+            positions=[pos],
+        )
+        start_dt = datetime(2026, 12, 1, 15, 0, tzinfo=timezone.utc)
+        sess = PaperTestSession(
+            name="Div Check",
+            cycles_run=1,
+            started_at=start_dt,
+            last_usd_fee_at=start_dt,
+            paper_agents=[ag],
+        )
+        lab._save_active_session(sess)
+
+        from shared.schemas import AssetQuote
+
+        q = AssetQuote(
+            symbol="XEI.TO",
+            name="High Dividend ETF",
+            exchange="TSX",
+            asset_type=AssetType.ETF,
+            currency=Currency.CAD,
+            sector="Dividend",
+            price=40.0,
+            week52_low=35.0,
+            week52_high=42.0,
+            dividend_yield_pct=5.0,
+        )
+        t1 = start_dt + timedelta(days=10)
+        t2 = t1 + timedelta(seconds=10)
+
+        with (
+            patch.object(orch, "ensure_seeded_intelligence", return_value=(self._dummy_overview(), [])),
+            patch.object(orch.market_provider, "list_universe", return_value=[q]),
+            patch.object(fm, "decide_for_agent", return_value=None),
+            patch.object(fm, "supervise_agent"),
+            patch("services.fund_managers.paper_lab.utc_now", return_value=t1),
+        ):
+            s1 = lab.step_forward_session(sess.session_id)
+        div_after_10d = s1.total_dividends_cad
+        self.assertGreater(div_after_10d, 5.0)
+
+        # Second step just 10s later with 0 trades must NOT re-credit another 10 days of dividends
+        with (
+            patch.object(orch, "ensure_seeded_intelligence", return_value=(self._dummy_overview(), [])),
+            patch.object(orch.market_provider, "list_universe", return_value=[q]),
+            patch.object(fm, "decide_for_agent", return_value=None),
+            patch.object(fm, "supervise_agent"),
+            patch("services.fund_managers.paper_lab.utc_now", return_value=t2),
+        ):
+            s2 = lab.step_forward_session(sess.session_id)
+        self.assertAlmostEqual(s2.total_dividends_cad, div_after_10d, places=2)
+
 
 if __name__ == "__main__":
     unittest.main()

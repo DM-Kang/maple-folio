@@ -831,6 +831,7 @@ class PaperTestSession(BaseModel):
     total_dividends_cad: float = 0.0
     total_fees_cad: float = 0.0
     last_usd_fee_at: datetime | None = None
+    last_dividend_at: datetime | None = None
     cycles_run: int = 0
     started_at: datetime = Field(default_factory=utc_now)
     ended_at: datetime | None = None

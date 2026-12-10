@@ -853,22 +853,26 @@ class PaperTradingLab:
         quotes = self.orchestrator.market_provider.list_universe()
         quote_map = {q.symbol: q for q in quotes}
         price_map = self._sanitize_live_price_map(session, {q.symbol: q.price for q in quotes})
+        recs = [
+            r.model_copy(update={"current_price": price_map[r.symbol]})
+            if r.symbol in price_map and price_map[r.symbol] != r.current_price
+            else r
+            for r in recs
+        ]
         today = utc_now().date()
         phase = overview.cycle_signal.phase.value
 
-        if session.cycles_run >= 1:
-            elapsed_years = 0.25 / 365.0
-            if session.trades:
-                last_dt = max(t.timestamp for t in session.trades)
-                delta_days = max(
-                    0.0,
-                    min(7.0, (utc_now().replace(tzinfo=None) - last_dt.replace(tzinfo=None)).total_seconds() / 86400.0),
-                )
-                if delta_days > 0.01:
-                    elapsed_years = delta_days / 365.0
-            self._accrue_dividends(session, quote_map, usd_cad, elapsed_years)
-
         now_dt = utc_now()
+        if session.cycles_run >= 1:
+            div_ref = session.last_dividend_at or session.started_at
+            div_days = max(
+                0.0,
+                min(31.0, (now_dt.replace(tzinfo=None) - div_ref.replace(tzinfo=None)).total_seconds() / 86400.0),
+            )
+            if div_days > 0.0:
+                self._accrue_dividends(session, quote_map, usd_cad, div_days / 365.0)
+        session.last_dividend_at = now_dt
+
         fee_ref = session.last_usd_fee_at or session.started_at
         fee_days = max(
             0.0,
@@ -881,6 +885,7 @@ class PaperTradingLab:
 
         for ag in session.paper_agents:
             ag.trades_today = 0
+            self._recalc_agent_equity(ag, price_map, usd_cad)
             self.fm_engine.supervise_agent(ag, chief, usd_cad, persist=False)
 
         for ag in session.paper_agents:
@@ -1188,6 +1193,7 @@ class PaperTradingLab:
             sess.max_drawdown_pct = round(max(sess.max_drawdown_pct, dd), 2)
         self._save_active_sessions(active)
 
+        fallback_syms = getattr(mp, "last_fallback_symbols", set())
         regime_reasons = collect_hybrid_urgent_reasons(
             agents=[],
             overview=overview,
@@ -1195,6 +1201,7 @@ class PaperTradingLab:
             last_market_phase=cfg.last_market_phase,
             price_move_trigger_pct=cfg.price_move_trigger_pct,
             last_step_prices=cfg.last_step_prices,
+            fallback_symbols=fallback_syms,
         )
         affected_sessions: list[PaperTestSession] = []
         pos_reasons: list[str] = []
@@ -1206,6 +1213,7 @@ class PaperTradingLab:
                 last_market_phase=phase,
                 price_move_trigger_pct=cfg.price_move_trigger_pct,
                 last_step_prices=cfg.last_step_prices,
+                fallback_symbols=fallback_syms,
             )
             if s_reasons:
                 affected_sessions.append(sess)

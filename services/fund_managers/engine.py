@@ -68,6 +68,7 @@ def collect_hybrid_urgent_reasons(
     last_market_phase: str,
     price_move_trigger_pct: float,
     last_step_prices: dict[str, float] | None = None,
+    fallback_symbols: set[str] | None = None,
 ) -> list[str]:
     """Collect regime/incremental-move/stop-loss urgent triggers identically for live and paper."""
     phase = overview.cycle_signal.phase.value
@@ -83,6 +84,8 @@ def collect_hybrid_urgent_reasons(
         if ag.status != AgentStatus.ACTIVE:
             continue
         for pos in ag.positions:
+            if fallback_symbols and pos.symbol in fallback_symbols:
+                continue
             q = quote_map.get(pos.symbol)
             cur_px = float(q.price if q else pos.market_price or 0.0)
             ref_px = float(ref_prices.get(pos.symbol) or pos.avg_cost or 0.0)
@@ -873,12 +876,25 @@ class FundManagerEngine:
 
     def mark_to_market(self, agent: FundManagerAgent, usd_cad_rate: float) -> FundManagerAgent:
         """Recalculate live market values, total equity, return %, and drawdown %."""
+        mp = self.orchestrator.market_provider
+        live_mode = bool(getattr(getattr(mp, "settings", None), "live_market_data", False))
+        fallback_syms: set[str] = set(getattr(mp, "last_fallback_symbols", set()) or set())
         positions_val_in_budget = 0.0
         unrealized_in_budget = 0.0
         for pos in agent.positions:
-            quote = self.orchestrator.market_provider.get_quote(pos.symbol)
+            quote = mp.get_quote(pos.symbol)
             if quote:
-                pos.market_price = quote.price
+                ref_px = float(pos.market_price or pos.avg_cost or 0.0)
+                new_px = float(quote.price or 0.0)
+                is_fallback = live_mode and (pos.symbol in fallback_syms)
+                is_outlier = False
+                if live_mode and ref_px > 0.0 and new_px > 0.0:
+                    if pos.asset_type == AssetType.ETF:
+                        is_outlier = new_px < ref_px * 0.80 or new_px > ref_px * 1.25
+                    else:
+                        is_outlier = new_px < ref_px * 0.60 or new_px > ref_px * 1.50
+                if new_px > 0.0 and not is_fallback and not is_outlier:
+                    pos.market_price = new_px
             pos.peak_price = round(max(pos.peak_price or 0.0, pos.avg_cost, pos.market_price), 4)
             pos.market_value = round(pos.quantity * pos.market_price, 2)
             pos.unrealized_pnl = round((pos.market_price - pos.avg_cost) * pos.quantity, 2)
@@ -2431,7 +2447,10 @@ class FundManagerEngine:
 
         sup_events = self.supervise_all_agents()
         overview, _ = self.orchestrator.ensure_seeded_intelligence()
-        quotes = self.orchestrator.market_provider.list_universe()
+        mp = self.orchestrator.market_provider
+        quotes = mp.list_universe()
+        if getattr(getattr(mp, "settings", None), "live_market_data", False) and getattr(mp, "last_data_source", "") == "BASELINE_FALLBACK":
+            return {"ran": False, "reason": "stale_market_data", "market_status": market_msg}
         quote_map = {q.symbol: q for q in quotes}
         phase = overview.cycle_signal.phase.value
         agents = [a for a in self.repo.list_agents() if a.status == AgentStatus.ACTIVE]
@@ -2443,6 +2462,7 @@ class FundManagerEngine:
             last_market_phase=cfg.live_last_market_phase,
             price_move_trigger_pct=cfg.price_move_trigger_pct,
             last_step_prices=cfg.live_last_step_prices,
+            fallback_symbols=getattr(mp, "last_fallback_symbols", set()),
         )
         should_run, trigger, next_min = evaluate_hybrid_trigger(
             now_utc=now,
@@ -2727,6 +2747,9 @@ class FundManagerEngine:
                     return {"ran": False, "reason": "interval_not_elapsed"}
 
         overview, _ = self.orchestrator.ensure_seeded_intelligence()
+        mp = self.orchestrator.market_provider
+        if not force and getattr(getattr(mp, "settings", None), "live_market_data", False) and getattr(mp, "last_data_source", "") == "BASELINE_FALLBACK":
+            return {"ran": False, "reason": "stale_market_data", "fired_count": 0, "hired_count": 0}
         usd_cad = overview.usd_cad_rate
         agents = self.repo.list_agents()
         for ag in agents:
