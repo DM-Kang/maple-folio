@@ -729,6 +729,45 @@ class FundManagerEngine:
         self.model_registry = model_registry or AIModelRegistry(settings=orchestrator.settings)
 
     @staticmethod
+    def select_compatible_replacement_preset(
+        candidates: list[dict[str, Any]],
+        used_names: set[str],
+        fired_name: str,
+        held_positions: list[AgentPosition] | None = None,
+        fired_allowed_currencies: list[Currency] | None = None,
+        fired_allowed_asset_types: list[AssetType] | None = None,
+    ) -> dict[str, Any] | None:
+        """Pick replacement preset matching held positions and mandate first, then CIO-discovered priority."""
+        if not candidates:
+            return None
+
+        def _norm(val: Any) -> str:
+            return str(val.value if hasattr(val, "value") else val)
+
+        fired_ccys = {_norm(c) for c in (fired_allowed_currencies or [])}
+        fired_assets = {_norm(a) for a in (fired_allowed_asset_types or [])}
+        active_positions = [p for p in (held_positions or []) if float(p.quantity or 0.0) > 0.0]
+
+        def _score(p: dict[str, Any]) -> tuple[int, int, int]:
+            p_ccys = {_norm(c) for c in (p.get("allowed_currencies") or [])}
+            p_assets = {_norm(a) for a in (p.get("allowed_asset_types") or [])}
+            incompat = sum(
+                1
+                for pos in active_positions
+                if (p_ccys and _norm(pos.currency) not in p_ccys)
+                or (p_assets and _norm(pos.asset_type) not in p_assets)
+            )
+            missing_ccys = len(fired_ccys - p_ccys) if p_ccys else 0
+            missing_assets = len(fired_assets - p_assets) if p_assets else 0
+            disc_rank = 0 if p.get("discovered_by_chief") else 1
+            return (incompat, missing_ccys + missing_assets, disc_rank)
+
+        pool = [p for p in candidates if str(p["name"]) not in used_names and str(p["name"]) != fired_name]
+        if not pool:
+            pool = [p for p in candidates if str(p["name"]) != fired_name] or list(candidates)
+        return min(pool, key=_score)
+
+    @staticmethod
     def _build_agent_from_preset(preset: dict[str, Any]) -> FundManagerAgent:
         budget = float(preset["allocated_budget"])
         pers = preset["personality"]
@@ -2787,6 +2826,8 @@ class FundManagerEngine:
                     "ai_provider": ag.ai_provider,
                     "ai_model": ag.ai_model,
                     "replaced_name": ag.name,
+                    "allowed_currencies": list(ag.allowed_currencies),
+                    "allowed_asset_types": list(ag.allowed_asset_types),
                 }
             )
             self.repo.delete_agent(ag.agent_id)
@@ -2821,14 +2862,15 @@ class FundManagerEngine:
         if fired_slots and chief.auto_hire_replacements:
             existing_names = {a.name for a in self.repo.list_agents()}
             all_candidates = ([discovered_preset] if discovered_preset else []) + self._all_presets()
-            prioritized = sorted(
-                all_candidates,
-                key=lambda p: (0 if p.get("discovered_by_chief") else 1),
-            )
             for slot in fired_slots:
-                chosen = next((p for p in prioritized if str(p["name"]) not in existing_names), None)
-                if chosen is None and prioritized:
-                    chosen = prioritized[0]
+                chosen = self.select_compatible_replacement_preset(
+                    candidates=all_candidates,
+                    used_names=existing_names,
+                    fired_name=str(slot.get("replaced_name") or ""),
+                    held_positions=slot.get("positions") or [],
+                    fired_allowed_currencies=slot.get("allowed_currencies") or [],
+                    fired_allowed_asset_types=slot.get("allowed_asset_types") or [],
+                )
                 if chosen is None:
                     continue
                 new_ag = self._build_agent_from_preset(chosen)

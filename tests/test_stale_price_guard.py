@@ -356,6 +356,76 @@ class StalePriceGuardTests(unittest.TestCase):
             s2 = lab.step_forward_session(sess.session_id)
         self.assertAlmostEqual(s2.total_dividends_cad, div_after_10d, places=2)
 
+    def test_cio_replacement_prefers_compatible_currency_and_asset_mandate(self) -> None:
+        cio_cad_etf_preset = {
+            "name": "CIO CAD ETF Shield",
+            "discovered_by_chief": True,
+            "allowed_currencies": [Currency.CAD],
+            "allowed_asset_types": [AssetType.ETF],
+        }
+        multi_growth_preset = {
+            "name": "North America Multi-Asset Growth",
+            "discovered_by_chief": False,
+            "allowed_currencies": [Currency.CAD, Currency.USD],
+            "allowed_asset_types": [AssetType.ETF, AssetType.STOCK],
+        }
+        held_usd_stocks = [
+            AgentPosition(
+                symbol="CRCT",
+                name="Cricut",
+                asset_type=AssetType.STOCK,
+                currency=Currency.USD,
+                quantity=50.0,
+                avg_cost=9.8,
+                market_price=9.9,
+                market_value=495.0,
+            ),
+            AgentPosition(
+                symbol="CHTR",
+                name="Charter",
+                asset_type=AssetType.STOCK,
+                currency=Currency.USD,
+                quantity=3.0,
+                avg_cost=173.0,
+                market_price=174.0,
+                market_value=522.0,
+            ),
+        ]
+
+        # When firing a USD/STOCK growth PM holding USD stocks, compatible USD+STOCK preset wins over CIO CAD/ETF preset
+        chosen_growth = FundManagerEngine.select_compatible_replacement_preset(
+            candidates=[cio_cad_etf_preset, multi_growth_preset],
+            used_names={"Fired Momentum PM"},
+            fired_name="Fired Momentum PM",
+            held_positions=held_usd_stocks,
+            fired_allowed_currencies=[Currency.CAD, Currency.USD],
+            fired_allowed_asset_types=[AssetType.ETF, AssetType.STOCK],
+        )
+        self.assertEqual(chosen_growth["name"], "North America Multi-Asset Growth")
+
+        # When firing a CAD/ETF PM holding XEI.TO, CIO-discovered CAD/ETF preset is still preferred
+        held_cad_etf = [
+            AgentPosition(
+                symbol="XEI.TO",
+                name="High Dividend ETF",
+                asset_type=AssetType.ETF,
+                currency=Currency.CAD,
+                quantity=20.0,
+                avg_cost=40.0,
+                market_price=40.4,
+                market_value=808.0,
+            ),
+        ]
+        chosen_cad = FundManagerEngine.select_compatible_replacement_preset(
+            candidates=[cio_cad_etf_preset, multi_growth_preset],
+            used_names={"Fired CAD PM"},
+            fired_name="Fired CAD PM",
+            held_positions=held_cad_etf,
+            fired_allowed_currencies=[Currency.CAD],
+            fired_allowed_asset_types=[AssetType.ETF],
+        )
+        self.assertEqual(chosen_cad["name"], "CIO CAD ETF Shield")
+
 
 if __name__ == "__main__":
     unittest.main()

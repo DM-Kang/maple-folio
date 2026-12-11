@@ -995,7 +995,6 @@ class PaperTradingLab:
 
         replacements: list[dict[str, Any]] = []
         all_presets = self.fm_engine._all_presets()
-        prioritized = sorted(all_presets, key=lambda p: (0 if p.get("discovered_by_chief") else 1))
         used_names = {a.name for a in session.paper_agents}
 
         for idx, ag in enumerate(list(session.paper_agents)):
@@ -1006,9 +1005,14 @@ class PaperTradingLab:
 
             fired_name = ag.name
             fired_ret = ag.return_pct
-            chosen = next((p for p in prioritized if str(p["name"]) not in used_names), None)
-            if chosen is None and prioritized:
-                chosen = next((p for p in prioritized if str(p["name"]) != fired_name), prioritized[0])
+            chosen = self.fm_engine.select_compatible_replacement_preset(
+                candidates=all_presets,
+                used_names=used_names,
+                fired_name=fired_name,
+                held_positions=list(ag.positions),
+                fired_allowed_currencies=list(ag.allowed_currencies),
+                fired_allowed_asset_types=list(ag.allowed_asset_types),
+            )
             if chosen is None:
                 continue
 
