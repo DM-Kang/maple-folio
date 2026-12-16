@@ -288,6 +288,8 @@ PRESET_MANAGER_CATALOG: list[dict[str, Any]] = [
 ]
 
 _DISCOVERED_PRESETS_KEY = "fm_discovered_presets"
+_MAX_DISCOVERED_PRESETS = 16
+_MAX_DISCOVERED_TEAM_PRESETS = 12
 
 _DISCOVERY_ARCHETYPES: list[dict[str, Any]] = [
     {
@@ -808,7 +810,9 @@ class FundManagerEngine:
             return []
 
     def _save_discovered_presets(self, items: list[dict[str, Any]]) -> None:
-        self.repo.set_runtime_setting(_DISCOVERED_PRESETS_KEY, json.dumps(items[:12], ensure_ascii=False))
+        self.repo.set_runtime_setting(
+            _DISCOVERED_PRESETS_KEY, json.dumps(items[:_MAX_DISCOVERED_PRESETS], ensure_ascii=False)
+        )
 
     def delete_discovered_preset(self, preset_id: str) -> bool:
         """Delete a Chief-discovered preset from the recommended preset library."""
@@ -845,7 +849,7 @@ class FundManagerEngine:
 
     def _save_discovered_team_presets(self, items: list[dict[str, Any]]) -> None:
         self.repo.set_runtime_setting(
-            _DISCOVERED_TEAM_PRESETS_KEY, json.dumps(items[:12], ensure_ascii=False)
+            _DISCOVERED_TEAM_PRESETS_KEY, json.dumps(items[:_MAX_DISCOVERED_TEAM_PRESETS], ensure_ascii=False)
         )
 
     def delete_discovered_team_preset(self, team_id: str) -> bool:
@@ -2561,6 +2565,8 @@ class FundManagerEngine:
         overview: MarketOverview,
     ) -> dict[str, Any] | None:
         """Discover and add a new regime/performance-tailored preset to the library."""
+        if len(self._list_discovered_presets()) >= _MAX_DISCOVERED_PRESETS:
+            return None
         existing_presets = self._all_presets()
         existing_names = {str(p["name"]) for p in existing_presets}
         phase = overview.cycle_signal.phase.value
@@ -2576,7 +2582,7 @@ class FundManagerEngine:
                 '{"name":"짧은 한국어 이름","tagline":"한줄 설명","personality":"CONSERVATIVE|BALANCED|AGGRESSIVE|INCOME_DIVIDEND|VALUE_CONTRARIAN|MOMENTUM_TREND|DEFENSIVE_HEDGE|CAD_TFSA_OPTIMIZER",'
                 '"budget_currency":"CAD|USD","allocated_budget":2000,"max_drawdown_pct":10,"custom_instructions":"전략 지시","discovery_rationale":"발굴 사유"}'
             )
-            raw = self.model_registry.generate_text(chief.ai_provider, chief.ai_model, prompt, max_tokens=240)
+            raw = self.model_registry.generate_text(chief.ai_provider, chief.ai_model, prompt, max_tokens=1024)
             if raw:
                 start, end = raw.find("{"), raw.rfind("}")
                 if start != -1 and end > start:
@@ -2662,6 +2668,8 @@ class FundManagerEngine:
         overview: MarketOverview,
     ) -> dict[str, Any] | None:
         """Discover and add a new regime/performance-tailored multi-manager team preset."""
+        if len(self._list_discovered_team_presets()) >= _MAX_DISCOVERED_TEAM_PRESETS:
+            return None
         existing_teams = self._all_team_presets()
         existing_names = {str(t["name"]) for t in existing_teams}
         phase = overview.cycle_signal.phase.value
@@ -2680,7 +2688,7 @@ class FundManagerEngine:
                 '"members":[{"preset_id":"...","weight":0.4},{"preset_id":"...","weight":0.35},{"preset_id":"...","weight":0.25}],'
                 '"discovery_rationale":"발굴 사유"}'
             )
-            raw = self.model_registry.generate_text(chief.ai_provider, chief.ai_model, prompt, max_tokens=280)
+            raw = self.model_registry.generate_text(chief.ai_provider, chief.ai_model, prompt, max_tokens=1200)
             if raw:
                 start, end = raw.find("{"), raw.rfind("}")
                 if start != -1 and end > start:

@@ -266,7 +266,8 @@ class AIModelRegistry:
             return ""
 
         creds = self._resolve_credentials()
-        client, owns = self._get_client(8.0)
+        timeout_sec = 15.0 if max_tokens >= 600 else 8.0
+        client, owns = self._get_client(timeout_sec)
         try:
             if prov == "gemini" and creds["gemini_api_key"]:
                 base_mod = mod
@@ -277,6 +278,7 @@ class AIModelRegistry:
                     if lvl_up in {"MINIMAL", "LOW", "MEDIUM", "HIGH"} and cand_mod:
                         base_mod = cand_mod
                         gen_cfg["thinkingConfig"] = {"thinkingLevel": lvl_up}
+                        gen_cfg["maxOutputTokens"] = max(max_tokens, 1024)
                 url = (
                     f"https://generativelanguage.googleapis.com/v1beta/models/"
                     f"{base_mod}:generateContent?key={creds['gemini_api_key']}"
@@ -292,6 +294,13 @@ class AIModelRegistry:
                     cands = resp.json().get("candidates") or []
                     if cands:
                         parts = cands[0].get("content", {}).get("parts") or []
+                        answer_parts = [
+                            str(p.get("text", "")).strip()
+                            for p in parts
+                            if p.get("text") and not p.get("thought")
+                        ]
+                        if answer_parts:
+                            return "\n".join(answer_parts).strip()
                         if parts:
                             return str(parts[0].get("text", "")).strip()
 

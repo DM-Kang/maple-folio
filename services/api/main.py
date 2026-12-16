@@ -333,6 +333,27 @@ def create_app(
             except asyncio.QueueFull:
                 pass
 
+    def _auto_launch_discovered_team_in_paper(disc_team: dict[str, Any] | None) -> bool:
+        """Auto-enroll newly CIO-discovered team presets into live paper trading when sessions are running."""
+        if not isinstance(disc_team, dict) or not disc_team.get("team_id"):
+            return False
+        active_sessions = paper_lab.list_active_sessions()
+        if not active_sessions:
+            return False
+        target_tid = f"preset:{disc_team['team_id']}"
+        if target_tid in {s.team_id for s in active_sessions}:
+            return False
+        try:
+            paper_lab.start_session(
+                name="실시간 병행 모의투자",
+                initial_capital_cad=10000.0,
+                benchmark_symbol="XEQT.TO",
+                team_preset_id=str(disc_team["team_id"]),
+            )
+            return True
+        except Exception:
+            return False
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         stop_event = asyncio.Event()
@@ -385,8 +406,12 @@ def create_app(
                         review_res = await asyncio.to_thread(fm_engine.run_talent_review, False)
                         if review_res.get("ran"):
                             paper_rep = await asyncio.to_thread(paper_lab.run_paper_talent_review, True)
+                            auto_launched = await asyncio.to_thread(
+                                _auto_launch_discovered_team_in_paper,
+                                review_res.get("discovered_team_preset"),
+                            )
                             _broadcast_event({"type": "fund_managers_updated", "updated_at": utc_now().isoformat()})
-                            if paper_rep.get("replaced_count", 0) > 0:
+                            if paper_rep.get("replaced_count", 0) > 0 or auto_launched:
                                 _broadcast_event({"type": "paper_lab_updated", "updated_at": utc_now().isoformat()})
                             if (
                                 review_res.get("fired_count", 0) > 0
@@ -876,9 +901,11 @@ def create_app(
         """Trigger Chief CIO performance evaluation, underperformer firing, auto-hiring, and preset/team discovery now."""
         res = fm_engine.run_talent_review(force=True)
         paper_rep = paper_lab.run_paper_talent_review()
+        auto_launched = _auto_launch_discovered_team_in_paper(res.get("discovered_team_preset"))
         res["paper_replacements"] = paper_rep
+        res["paper_auto_launched"] = auto_launched
         _broadcast_event({"type": "fund_managers_updated", "updated_at": utc_now().isoformat()})
-        if paper_rep.get("replaced_count", 0) > 0:
+        if paper_rep.get("replaced_count", 0) > 0 or auto_launched:
             _broadcast_event({"type": "paper_lab_updated", "updated_at": utc_now().isoformat()})
         return res
 

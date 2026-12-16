@@ -426,6 +426,92 @@ class StalePriceGuardTests(unittest.TestCase):
         )
         self.assertEqual(chosen_cad["name"], "CIO CAD ETF Shield")
 
+    def test_gemini_thinking_output_extraction_llm_discovery_after_pool_and_auto_launch(self) -> None:
+        from fastapi.testclient import TestClient
+        from services.api.main import create_app
+        from services.fund_managers.engine import _TEAM_DISCOVERY_ARCHETYPES, _MAX_DISCOVERED_TEAM_PRESETS
+        from services.recommender.model_sync import AIModelRegistry
+
+        captured: dict[str, object] = {}
+
+        def _handler(request: httpx.Request) -> httpx.Response:
+            import json as _json
+            captured["body"] = _json.loads(request.content.decode("utf-8"))
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {"text": "internal chain-of-thought reasoning", "thought": True},
+                                    {
+                                        "text": '{"name":"AI 동적 방어 알파 팀","subtitle":"테스트 팀","risk_profile":"MEDIUM","description":"테스트","members":[{"preset_id":"core_conservative","weight":0.5},{"preset_id":"na_growth","weight":0.5}],"discovery_rationale":"LLM 발굴"}'
+                                    },
+                                ]
+                            }
+                        }
+                    ]
+                },
+            )
+
+        cfg = Settings(
+            MAPLE_HOME=self.home,
+            MAPLE_DRY_RUN=True,
+            MAPLE_LIVE_MARKET_DATA=False,
+            MAPLE_ALLOW_HOST_OLLAMA=False,
+            GEMINI_API_KEY="test-key",
+        )
+        reg = AIModelRegistry(settings=cfg, http_client=httpx.Client(transport=httpx.MockTransport(_handler)))
+        out = reg.generate_text("gemini", "gemini-4-neon:medium", "test", max_tokens=240)
+        self.assertNotIn("internal chain-of-thought", out)
+        self.assertIn("AI 동적 방어 알파 팀", out)
+        self.assertGreaterEqual(captured["body"]["generationConfig"]["maxOutputTokens"], 1024)
+
+        # Even when all built-in team archetypes are already discovered, LLM discovery adds a new team up to cap
+        repo = InvestmentRepository(db_path=self.home / "auto_launch.db", settings=cfg)
+        app = create_app(settings=cfg, repo=repo)
+        client = TestClient(app)
+        pre_built = [
+            {
+                "team_id": f"cio_team_{a['base_id']}",
+                "name": a["name"],
+                "subtitle": a["subtitle"],
+                "risk_profile": a["risk_profile"],
+                "description": a["description"],
+                "members": list(a["members"]),
+                "chief_overrides": dict(a["chief_overrides"]),
+                "desk_overrides": dict(a["desk_overrides"]),
+                "discovered_by_chief": True,
+                "discovery_rationale": "seeded",
+            }
+            for a in _TEAM_DISCOVERY_ARCHETYPES
+        ]
+        repo.set_runtime_setting("fm_discovered_team_presets", __import__("json").dumps(pre_built, ensure_ascii=False))
+
+        # Start 1 existing live paper session so auto-launch activates
+        start_res = client.post("/api/fund-managers/paper-test/start", json={"team_preset_id": "capital_shield"})
+        self.assertEqual(start_res.status_code, 200)
+
+        with patch.object(AIModelRegistry, "generate_text", return_value=out):
+            rev = client.post("/api/fund-managers/chief/talent-review")
+        self.assertEqual(rev.status_code, 200)
+        body = rev.json()
+        self.assertIsNotNone(body.get("discovered_team_preset"))
+        self.assertEqual(body["discovered_team_preset"]["name"], "AI 동적 방어 알파 팀")
+        self.assertTrue(body.get("paper_auto_launched"))
+
+        paper_state = client.get("/api/fund-managers/paper-test").json()
+        team_names = {s["team_name"] for s in paper_state["active_sessions"]}
+        self.assertIn("AI 동적 방어 알파 팀", team_names)
+
+        # Verify _MAX_DISCOVERED_TEAM_PRESETS cap stops further discovery once reached
+        capped = pre_built + [dict(pre_built[0], team_id=f"extra_{i}", name=f"Extra {i}") for i in range(_MAX_DISCOVERED_TEAM_PRESETS)]
+        repo.set_runtime_setting("fm_discovered_team_presets", __import__("json").dumps(capped[:_MAX_DISCOVERED_TEAM_PRESETS], ensure_ascii=False))
+        orch = InvestmentOrchestrator(repo=repo, settings=cfg)
+        fm = FundManagerEngine(repo=repo, orchestrator=orch, model_registry=reg)
+        self.assertIsNone(fm.discover_new_team_preset(repo.get_chief_config(), self._dummy_overview()))
+
 
 if __name__ == "__main__":
     unittest.main()
