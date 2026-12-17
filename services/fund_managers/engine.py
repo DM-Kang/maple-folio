@@ -1058,6 +1058,14 @@ class FundManagerEngine:
         """Tilt recommendation score according to the agent's investment personality."""
         s = rec.score
         p = agent.personality
+        growth_leaders = {
+            "QQQM", "XQQ.TO", "VFV.TO", "XEQT.TO", "SMH", "SOXX", "SOXL", "TQQQ", "QLD",
+            "NVDA", "NVDA.NE", "MSFT", "MSFT.NE", "AAPL", "AAPL.NE", "AMZN", "AMZN.NE",
+            "GOOGL", "GOOG.NE", "META", "META.NE", "TSLA", "TSLA.NE", "AMD", "AVGO", "PLTR", "SHOP.TO",
+        }
+        defensive_non_growth = {
+            "XEI.TO", "ZAG.TO", "XBB.TO", "XDIV.TO", "VDY.TO", "XRE.TO", "FTS.TO", "ENB.TO", "SU.TO",
+        }
         if p == AgentPersonality.CONSERVATIVE:
             s += (rec.breakdown.risk_quality - 60.0) * 0.35
             if rec.asset_type in {AssetType.ETF, AssetType.FUND}:
@@ -1069,18 +1077,19 @@ class FundManagerEngine:
                 s += 4.0
         elif p == AgentPersonality.AGGRESSIVE:
             s += (rec.breakdown.technical - 60.0) * 0.50
-            if rec.asset_type == AssetType.STOCK:
-                s += 9.0
-            if rec.symbol in {
-                "QQQM", "VFV.TO", "XEQT.TO", "SMH", "SOXX", "SOXL", "TQQQ", "QLD",
-                "NVDA", "NVDA.NE", "TSLA", "TSLA.NE", "AMD", "AVGO", "PLTR", "META", "AMZN", "GOOGL", "AAPL",
-            }:
-                s += 7.0
+            if rec.breakdown.risk_quality < 60.0:
+                s += (60.0 - rec.breakdown.risk_quality) * 0.20
+            if rec.symbol in growth_leaders:
+                s += 12.0
+                if rec.change_pct_1d >= 2.0:
+                    s += 4.0
+            elif rec.asset_type == AssetType.STOCK:
+                s += 3.0 if rec.sector == "Market Screener Equity" else 6.0
             if rec.breakdown.technical >= 65.0 and rec.breakdown.risk_quality < 55.0:
                 s += 6.0
             if rec.symbol in SAFE_CASH_SYMBOLS:
                 s -= 15.0
-            elif rec.symbol in {"XEI.TO", "ZAG.TO", "XBB.TO"}:
+            elif rec.symbol in defensive_non_growth:
                 s -= 10.0
             elif rec.symbol == "ZEB.TO":
                 s -= 6.0
@@ -1094,17 +1103,18 @@ class FundManagerEngine:
                 s += 4.5
         elif p == AgentPersonality.MOMENTUM_TREND:
             s += (rec.breakdown.technical - 60.0) * 0.55
-            if rec.symbol in {
-                "QQQM", "VFV.TO", "XEQT.TO", "SHOP.TO", "MSFT", "NVDA", "NVDA.NE",
-                "SMH", "SOXX", "SOXL", "TQQQ", "QLD", "AMD", "AVGO", "PLTR", "TSLA", "META", "AMZN",
-            }:
-                s += 6.0
+            if rec.breakdown.risk_quality < 60.0:
+                s += (60.0 - rec.breakdown.risk_quality) * 0.18
+            if rec.symbol in growth_leaders:
+                s += 11.0
+                if rec.change_pct_1d >= 2.0:
+                    s += 4.0
             if rec.breakdown.technical >= 65.0 and rec.breakdown.risk_quality < 55.0:
                 s += 5.0
-            if rec.symbol in {"CASH.TO", "CBIL.TO"}:
+            if rec.symbol in SAFE_CASH_SYMBOLS:
                 s -= 12.0
-            elif rec.symbol == "XEI.TO":
-                s -= 6.0
+            elif rec.symbol in defensive_non_growth:
+                s -= 8.0
         elif p == AgentPersonality.DEFENSIVE_HEDGE:
             if rec.symbol in SAFE_CASH_SYMBOLS or rec.breakdown.risk_quality >= 75.0:
                 s += 14.0
@@ -1113,6 +1123,11 @@ class FundManagerEngine:
                 s += 12.0
             else:
                 s -= 15.0
+            team_ctx = f"{agent.team_name or ''} {agent.custom_instructions or ''}"
+            if ("CDR" in team_ctx or "빅테크" in team_ctx) and rec.symbol in {
+                "NVDA.NE", "MSFT.NE", "AAPL.NE", "AMZN.NE", "GOOG.NE", "META.NE", "XQQ.TO", "VFV.TO",
+            }:
+                s += 8.0
 
         # Apply adaptive learning memory adjustments accumulated from Paper Test sessions
         raw_mem = self.repo.get_runtime_setting("fm_learning_memory")
@@ -1308,6 +1323,16 @@ class FundManagerEngine:
                 should_sell = True
                 sell_ratio = 0.35
                 reason_tag = "단기 과열(OVERHEAT) 부분 수익 잠금 리밸런싱"
+            elif (
+                sig.phase == MarketCyclePhase.BREAKOUT
+                and pos.symbol in SAFE_CASH_SYMBOLS
+                and agent.personality not in {AgentPersonality.CONSERVATIVE, AgentPersonality.DEFENSIVE_HEDGE}
+                and agent.cash_balance < agent.allocated_budget * 0.15
+            ):
+                should_sell = True
+                is_holding_exception = True
+                sell_ratio = 0.50
+                reason_tag = f"상승 돌파(BREAKOUT) 국면 현금성 ETF({pos.symbol}) → 주식 투자 자금 전환"
             elif (
                 sig.phase != MarketCyclePhase.BREAKOUT
                 and pnl_pct >= 18.0

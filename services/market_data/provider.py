@@ -739,6 +739,67 @@ class MarketDataProvider:
         self._screener_cache = (now, discovered)
         return [dict(item) for item in discovered]
 
+    def _collect_held_symbol_stubs(self) -> list[dict[str, Any]]:
+        """Collect stub quotes for active live/paper held positions so screener drops never freeze prices."""
+        if self.repo is None:
+            return []
+        stubs: dict[str, dict[str, Any]] = {}
+
+        def _add_pos(symbol: str, name: str, asset_type: Any, currency: Any, price: float) -> None:
+            sym = str(symbol or "").strip().upper()
+            if not sym or sym in stubs:
+                return
+            ref_px = max(0.01, float(price or 0.0))
+            exch = "TSX" if sym.endswith(".TO") else ("NEO" if sym.endswith(".NE") else "NASDAQ")
+            at_val = asset_type.value if hasattr(asset_type, "value") else str(asset_type or "STOCK")
+            ccy_val = currency.value if hasattr(currency, "value") else str(currency or ("CAD" if sym.endswith((".TO", ".NE")) else "USD"))
+            stubs[sym] = {
+                "symbol": sym,
+                "name": str(name or sym),
+                "exchange": exch,
+                "asset_type": at_val,
+                "currency": ccy_val,
+                "sector": "Held Position",
+                "price": ref_px,
+                "change_pct_1d": 0.0,
+                "change_pct_3m": 0.0,
+                "week52_low": round(ref_px * 0.80, 4),
+                "week52_high": round(ref_px * 1.20, 4),
+                "volatility_pct": 25.0,
+                "avg_volume_m": 1.0,
+                "tfsa_eligible": True,
+                "wealthsimple_tradable": True,
+            }
+
+        try:
+            for ag in self.repo.list_agents():
+                for pos in ag.positions:
+                    if float(pos.quantity or 0.0) > 0.0:
+                        _add_pos(pos.symbol, pos.name, pos.asset_type, pos.currency, pos.market_price or pos.avg_cost)
+        except Exception:
+            pass
+        try:
+            raw_sessions = self.repo.get_runtime_setting("fm_paper_active_sessions")
+            if raw_sessions:
+                sess_list = json.loads(raw_sessions)
+                if isinstance(sess_list, list):
+                    for sess in sess_list:
+                        if not isinstance(sess, dict):
+                            continue
+                        for ag in sess.get("paper_agents") or []:
+                            for pos in (ag.get("positions") or []):
+                                if float(pos.get("quantity", 0.0) or 0.0) > 0.0:
+                                    _add_pos(
+                                        pos.get("symbol", ""),
+                                        pos.get("name", ""),
+                                        pos.get("asset_type", "STOCK"),
+                                        pos.get("currency", "USD"),
+                                        float(pos.get("market_price", 0.0) or pos.get("avg_cost", 0.0) or 0.0),
+                                    )
+        except Exception:
+            pass
+        return list(stubs.values())
+
     def _merged_universe_dicts(self, include_live_screener: bool = True) -> list[dict[str, Any]]:
         merged: list[dict[str, Any]] = [dict(item) for item in _BASELINE_UNIVERSE]
         seen = {item["symbol"] for item in merged}
@@ -761,6 +822,10 @@ class MarketDataProvider:
                 if item["symbol"] not in seen:
                     merged.append(dict(item))
                     seen.add(item["symbol"])
+        for stub in self._collect_held_symbol_stubs():
+            if stub["symbol"] not in seen:
+                merged.append(stub)
+                seen.add(stub["symbol"])
         return merged
 
     def list_universe(self) -> list[AssetQuote]:

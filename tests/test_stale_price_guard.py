@@ -512,6 +512,122 @@ class StalePriceGuardTests(unittest.TestCase):
         fm = FundManagerEngine(repo=repo, orchestrator=orch, model_registry=reg)
         self.assertIsNone(fm.discover_new_team_preset(repo.get_chief_config(), self._dummy_overview()))
 
+    def test_held_screener_symbols_fetched_live_and_growth_scoring_plus_breakout_cash_rotation(self) -> None:
+        from shared.schemas import (
+            AgentPersonality,
+            MarketCyclePhase,
+            MarketOverview,
+            MarketRegime,
+            MarketSignalAssessment,
+            Recommendation,
+            RecommendationAction,
+            ScoreBreakdown,
+        )
+
+        # 1. Held screener symbol absent from baseline/screener still gets stubbed & fetched live
+        ag_hold = FundManagerAgent(
+            agent_id="ag_hold",
+            name="Growth PM",
+            allocated_budget=5000.0,
+            cash_balance=1000.0,
+            positions=[
+                AgentPosition(
+                    symbol="ADT",
+                    name="ADT Inc.",
+                    asset_type=AssetType.STOCK,
+                    currency=Currency.USD,
+                    quantity=50.0,
+                    avg_cost=8.0,
+                    market_price=8.0,
+                    market_value=400.0,
+                )
+            ],
+        )
+        sess_hold = PaperTestSession(name="Held Screener Test", paper_agents=[ag_hold])
+        self.repo.set_runtime_setting(
+            "fm_paper_active_sessions",
+            __import__("json").dumps([sess_hold.model_dump(mode="json")]),
+        )
+
+        mp = MarketDataProvider(settings=self.settings, http_client=_FailingHttpClient(fail=False), repo=self.repo)
+        with patch.object(mp, "_discover_live_market_candidates", return_value=[]):
+            merged = mp._merged_universe_dicts(include_live_screener=True)
+        adt_stubs = [m for m in merged if m["symbol"] == "ADT"]
+        self.assertEqual(len(adt_stubs), 1)
+        self.assertFalse(bool(adt_stubs[0].get("_from_screener")))
+
+        # 2. AGGRESSIVE scoring ranks rebounding NVDA/QQQM higher than low-vol defensive FTS.TO
+        orch = InvestmentOrchestrator(repo=self.repo, settings=self.settings)
+        fm = FundManagerEngine(repo=self.repo, orchestrator=orch)
+        ag_growth = FundManagerAgent(
+            agent_id="ag_g",
+            name="Growth",
+            personality=AgentPersonality.AGGRESSIVE,
+            allocated_budget=5000.0,
+            cash_balance=5000.0,
+        )
+        rec_nvda = Recommendation(
+            symbol="NVDA", name="NVIDIA", exchange="NASDAQ", asset_type=AssetType.STOCK,
+            currency=Currency.USD, sector="Semiconductors", current_price=145.0, change_pct_1d=12.15,
+            score=52.0, action=RecommendationAction.WATCH,
+            breakdown=ScoreBreakdown(technical=40.0, fundamental=64.0, sentiment=84.0, tfsa_efficiency=88.0, risk_quality=0.0),
+            rationale="test",
+        )
+        rec_fts = Recommendation(
+            symbol="FTS.TO", name="Fortis", exchange="TSX", asset_type=AssetType.STOCK,
+            currency=Currency.CAD, sector="Utilities", current_price=60.0, change_pct_1d=-0.2,
+            score=68.0, action=RecommendationAction.BUY,
+            breakdown=ScoreBreakdown(technical=55.0, fundamental=70.0, sentiment=60.0, tfsa_efficiency=96.0, risk_quality=80.0),
+            rationale="test",
+        )
+        self.assertGreater(
+            fm._personality_adjusted_score(ag_growth, rec_nvda),
+            fm._personality_adjusted_score(ag_growth, rec_fts),
+        )
+
+        # CAD_TFSA_OPTIMIZER in CDR team boosts NVDA.NE
+        ag_cdr = FundManagerAgent(
+            agent_id="ag_cdr",
+            name="CAD Optimizer",
+            team_name="캐나다 CDR 환율제로 빅테크 팀",
+            personality=AgentPersonality.CAD_TFSA_OPTIMIZER,
+            allocated_budget=5000.0,
+            cash_balance=5000.0,
+        )
+        rec_nvda_ne = rec_nvda.model_copy(update={"symbol": "NVDA.NE", "currency": Currency.CAD, "score": 71.7})
+        self.assertGreater(fm._personality_adjusted_score(ag_cdr, rec_nvda_ne), 85.0)
+
+        # 3. BREAKOUT cash-ETF rotation for BALANCED PM with low cash, skipped for CONSERVATIVE PM
+        from datetime import timedelta
+        from shared.schemas import utc_now
+        cash_pos = AgentPosition(
+            symbol="CASH.TO", name="Cash ETF", asset_type=AssetType.FUND,
+            currency=Currency.CAD, quantity=20.0, avg_cost=50.0, market_price=50.0, market_value=1000.0,
+            acquired_at=utc_now() - timedelta(days=2),
+        )
+        ag_bal = FundManagerAgent(
+            agent_id="ag_bal", name="Balanced", personality=AgentPersonality.BALANCED,
+            allocated_budget=5000.0, cash_balance=100.0, total_value=1100.0, positions=[cash_pos],
+        )
+        ag_cons = FundManagerAgent(
+            agent_id="ag_cons", name="Conservative", personality=AgentPersonality.CONSERVATIVE,
+            allocated_budget=5000.0, cash_balance=100.0, total_value=1100.0, positions=[cash_pos.model_copy(deep=True)],
+        )
+        ov_breakout = MarketOverview(
+            regime=MarketRegime.NEUTRAL,
+            macro_summary="Breakout",
+            usd_cad_rate=1.44,
+            cycle_signal=MarketSignalAssessment(phase=MarketCyclePhase.BREAKOUT, surge_score=87.0, crash_risk_score=20.0),
+        )
+        with patch.object(orch.market_provider, "get_quote", return_value=None):
+            prop_bal = fm.decide_for_agent(ag_bal, ov_breakout, [rec_nvda_ne], 1.44)
+            prop_cons = fm.decide_for_agent(ag_cons, ov_breakout, [rec_nvda_ne], 1.44)
+        self.assertIsNotNone(prop_bal)
+        self.assertEqual(prop_bal["side"].value, "SELL")
+        self.assertEqual(prop_bal["symbol"], "CASH.TO")
+        self.assertTrue(prop_bal["is_holding_exception"])
+        self.assertTrue(prop_cons is None or prop_cons["symbol"] != "CASH.TO")
+
 
 if __name__ == "__main__":
     unittest.main()
